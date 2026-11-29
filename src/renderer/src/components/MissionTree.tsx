@@ -3,7 +3,7 @@ import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant
 import '@xyflow/react/dist/style.css'
 import { Check, ChevronRight, Circle, CircleDashed, Crown, Hourglass, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
-import { layoutStacked, stackSizes } from '../../../shared/tree-layout'
+import { layoutStacked, leadColumns, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
 import { StatusDot, statusLabel } from './AgentCard'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
@@ -21,6 +21,11 @@ type TreeNodeData = AgentNodeData | ChipNodeData
 
 /** Below this zoom a node shows only a larger dot and its name. */
 const SemanticZoom = 0.6
+/** Longest name (in characters, middle-shortened with "…") that fits each card style: a full card's name
+ *  beside its dot and crown, a compact one-line row, and the far-zoom cards at their larger type. */
+const CardChars = 16
+const FarRowChars = 13
+const FarCardChars = 11
 const finished = (s: AgentStatus): boolean => s === 'done' || s === 'exited'
 // Handles are invisible anchor points; every edge names the one it uses.
 const hidden: React.CSSProperties = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, pointerEvents: 'none' }
@@ -125,7 +130,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           ? <StatusGlyph status={shown} crashed={crashed} className="size-3" />
           : <StatusDot status={shown} crashed={crashed} />}
         {far ? (
-          <span title={a.name} className="min-w-0 flex-1 truncate text-[15px] font-medium">{data.label}</span>
+          <span title={a.name} className="min-w-0 flex-1 truncate text-[15px] font-medium">{middle(data.label, FarRowChars)}</span>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col">
             <span title={a.name} className="truncate text-[11.5px] font-medium leading-tight">{middle(data.label, 17)}</span>
@@ -156,7 +161,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
         {far
           ? <StatusGlyph status={shown} crashed={crashed} className="size-3.5" />
           : <StatusDot status={shown} crashed={crashed} />}
-        <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? data.label : middle(data.label, 16)}</span>
+        <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? middle(data.label, FarCardChars) : middle(data.label, CardChars)}</span>
         {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn('ml-auto shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
         {data.collapse && !far && (
           <button
@@ -308,13 +313,19 @@ function roundedPath(pts: [number, number][], r = 6): string {
 function ElbowEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: EdgeProps): React.JSX.Element {
   return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, targetY], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
 }
-/** Card to card: down from the bottom centre, across halfway, down into the top centre. */
-function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: EdgeProps): React.JSX.Element {
+/** Card to card: down from the bottom centre, across halfway, down into the top centre. A lead in a
+ *  lower row of wrapped leads (`data.gutter`) drops through the gap beside its column instead, so the
+ *  line never runs through the card above it. */
+function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd, data }: EdgeProps): React.JSX.Element {
+  const g = data as { gutter: number; yA: number; yB: number } | undefined
+  if (g) return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, g.yA], [g.gutter, g.yA], [g.gutter, g.yB], [targetX, g.yB], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
   const my = (sourceY + targetY) / 2
   return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, my], [targetX, my], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
 }
 const edgeTypes = { elbow: ElbowEdge, step: StepEdge }
 const FitPad = 12
+/** The default fit stays at least this zoom: leads wrap onto more rows rather than shrink below it. */
+const WrapZoom = 0.8
 /** Lowest zoom the fit goes to, so a wide tree lands whole in the pane (ReactFlow's own floor is 0.3). */
 const FitMinZoom = 0.3
 /** Room kept clear at the bottom of the pane for the overlays (zoom pill, and the legend above it). */
@@ -571,6 +582,15 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     setTip({ x, y, ...d })
   }
   const starting = agents.length === 1 && agents[0].role === 'coordinator' && agents[0].status === 'starting'
+  // Leads per row: as many as keep the tree at WrapZoom or more in this pane (see leadColumns).
+  const [cols, setCols] = useState<number | null>(null)
+  useEffect(() => {
+    const el = paneRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setCols(leadColumns(e.contentRect.width - 2 * FitPad, WrapZoom)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [starting])
   const bottom = showMessages ? FitBottomLegend : FitBottomZoom
 
   const { nodes, edges, shape } = useMemo(() => {
@@ -659,7 +679,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       ...shown.map((a) => ({ id: a.name, parent: a.parent })),
       ...[...foldedBy.keys()].map((lead) => ({ id: `chip:${lead}`, parent: lead }))
     ]
-    const placed = new Map(layoutStacked(input).map((p) => [p.id, p]))
+    const placed = new Map(layoutStacked(input, stackSizes, cols ?? Infinity).map((p) => [p.id, p]))
     // Roving tab stop: the focused node if it is still shown, else the selected agent, else the coordinator.
     const presentIds = new Set([...shown.map((a) => a.name), ...[...foldedBy.keys()].map((lead) => `chip:${lead}`)])
     const selectedName = shown.find((a) => a.terminalId === selected)?.name
@@ -697,12 +717,16 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       })
     }
     const isRow = (id: string): boolean => (placed.get(id)?.depth ?? 0) >= 2
+    // A lead below the first row of wrapped leads routes down the gutter beside its column (see StepEdge).
+    const firstLeadRow = stackSizes.cardH + stackSizes.gapY
     const tree = (source: string, target: string, status?: AgentStatus): Edge => {
       const animated = status === 'working'
       const style = status && edgeStroke(status)
-      return isRow(target)
-        ? { id: `tree:${source}>${target}`, source, target, sourceHandle: 'stack', targetHandle: 'in', type: 'elbow', animated, style }
-        : { id: `tree:${source}>${target}`, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'step', animated, style }
+      const t = placed.get(target)
+      if (isRow(target))
+        return { id: `tree:${source}>${target}`, source, target, sourceHandle: 'stack', targetHandle: 'in', type: 'elbow', animated, style }
+      const gutter = t && t.y > firstLeadRow ? { gutter: t.x - stackSizes.gapX / 2, yA: stackSizes.cardH + stackSizes.gapY / 2, yB: t.y - stackSizes.gapY / 2 } : undefined
+      return { id: `tree:${source}>${target}`, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'step', animated, style, data: gutter }
     }
     const edges: Edge[] = shown.filter((a) => a.parent && placed.has(a.parent)).map((a) => tree(a.parent!, a.name, a.status))
     for (const lead of foldedBy.keys()) if (placed.has(lead)) edges.push(tree(lead, `chip:${lead}`))
@@ -744,7 +768,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       }
     }
     return { nodes, edges, shape: nodes.map((n) => `${n.id}@${n.position.x},${n.position.y}`).join(',') }
-  }, [agents, allAgents, feed, selected, showMessages, expanded, filter, active, collapse, hiddenUnder])
+  }, [agents, allAgents, feed, selected, showMessages, expanded, filter, active, collapse, hiddenUnder, cols])
 
   // Focus mode: hovered node wins, else the selected one (unless the pane was clicked).
   const selectedName = selected && dismissed !== selected ? agents.find((a) => a.terminalId === selected)?.name ?? null : null
