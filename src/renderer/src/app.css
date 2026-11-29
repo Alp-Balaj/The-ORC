@@ -26,6 +26,7 @@
   --color-destructive: #eb5757;
   --color-working: #4cc38a;
   --color-needs: #f5a524;
+  --color-waiting: #4fc3d0;
   --color-done: #6ea8fe;
   --color-exited: #5c3b3d;
   --color-exited-foreground: #d08a8a;
@@ -60,6 +61,7 @@
   --color-destructive: #d93f3f;
   --color-working: #1a9455;
   --color-needs: #c87400;
+  --color-waiting: #0f7f8c;
   --color-done: #2f6fde;
   --color-exited: #f1d6d6;
   --color-exited-foreground: #a84646;

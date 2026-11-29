@@ -17,6 +17,7 @@ function stopConsequence(a: AgentView): string {
 export const statusLabel: Record<AgentStatus, string> = {
   starting: 'starting',
   working: 'working',
+  waiting: 'waiting',
   idle: 'idle',
   'needs-you': 'needs you',
   done: 'done',
@@ -26,6 +27,7 @@ export const statusLabel: Record<AgentStatus, string> = {
 const dotClass: Record<AgentStatus, string> = {
   starting: 'bg-faint',
   working: 'bg-working animate-orc-pulse',
+  waiting: 'bg-waiting animate-orc-pulse',
   idle: 'bg-faint',
   'needs-you': 'bg-needs shadow-[0_0_0_3px] shadow-needs/20',
   done: 'bg-done',
@@ -35,6 +37,7 @@ const dotClass: Record<AgentStatus, string> = {
 const labelClass: Record<AgentStatus, string> = {
   starting: 'text-muted-foreground',
   working: 'text-working',
+  waiting: 'text-waiting',
   idle: 'text-muted-foreground',
   'needs-you': 'font-medium text-needs',
   done: 'text-done',
@@ -45,6 +48,7 @@ const labelClass: Record<AgentStatus, string> = {
 const cardClass: Record<AgentStatus, string> = {
   starting: 'hover:bg-accent',
   working: 'hover:bg-accent',
+  waiting: 'hover:bg-accent',
   idle: 'hover:bg-accent',
   'needs-you': 'hover:bg-accent',
   done: 'hover:bg-accent',

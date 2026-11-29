@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { DefaultRoleModels, ModelRoles, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
+import { DefaultRoleModels, ModelRoles, settledStatus, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
 import type { ControlHandlers, HookEvent } from './control-server.ts'
@@ -11,6 +11,9 @@ import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
 import { appendRecord, pastRecords, recordPath } from './records.ts'
+
+/** Silence (no hook at all) after which a lead background-task counter is considered stuck and reset. */
+const WAITING_STALE_MS = 15 * 60_000
 
 interface Agent extends AgentView {
   token: string
@@ -996,6 +999,11 @@ export class Missions implements ControlHandlers {
     if (!agent.tally && typeof e.transcript_path === 'string') agent.tally = new TranscriptTally(e.transcript_path)
     const done = agent.status === 'done'
     const asking = agent.waitingOn === 'question'
+    // A lead's subagents fire its hooks too (agent_id set). After the lead's own turn ended they are
+    // not a turn of the lead: they must neither flip it back to working nor mark it in a turn.
+    const fromSubagent = typeof e.agent_id === 'string' && e.agent_id !== ''
+    const subOnly = fromSubagent && !agent.inTurn && (e.hook_event_name === 'PreToolUse' || e.hook_event_name === 'PostToolUse')
+    if (subOnly) return null
     if (e.hook_event_name === 'UserPromptSubmit' || e.hook_event_name === 'PreToolUse') agent.inTurn = true
     if (e.hook_event_name === 'Stop' || e.hook_event_name === 'SessionEnd') agent.inTurn = false
     if (e.hook_event_name === 'SessionEnd') agent.subagents = 0
@@ -1042,11 +1050,18 @@ export class Missions implements ControlHandlers {
       }
       case 'SubagentStart':
         agent.subagents++
-        if (!done && !asking) this.update(callerTerminal, { status: 'working', waitingOn: null })
+        // Own turn over (idle or done): waiting on the subagents, never done. Mid-turn stays working.
+        if (!asking && !agent.inTurn && agent.status !== 'exited' && agent.status !== 'needs-you') {
+          this.update(callerTerminal, { status: 'waiting', activity: this.waitingActivity(agent), waitingOn: null })
+        } else if (!done && !asking) this.update(callerTerminal, { status: 'working', waitingOn: null })
         break
       case 'SubagentStop':
         agent.subagents = Math.max(0, agent.subagents - 1)
-        this.emit()
+        if (agent.status === 'waiting') {
+          // Last one finished: settle (a task-notification prompt, if it comes, starts a new turn -> working).
+          if (agent.subagents === 0) this.settleWaiting(callerTerminal, agent)
+          else this.update(callerTerminal, { activity: this.waitingActivity(agent) })
+        } else this.emit()
         break
       case 'PreToolUse':
       case 'PostToolUse':
@@ -1070,10 +1085,10 @@ export class Missions implements ControlHandlers {
       case 'Stop':
         // A worker that has reported (and isn't in conflict) goes back to done, not idle.
         if (agent.subagents > 0) {
-          // Its turn ended while background subagents keep writing code: still busy, nothing to commit yet.
-          if (!asking) this.update(callerTerminal, { status: 'working', activity: `waiting on ${agent.subagents} subagent${agent.subagents > 1 ? 's' : ''}`, waitingOn: null })
+          // Its turn ended while background subagents keep writing code: waiting, nothing to commit yet.
+          if (!asking) this.update(callerTerminal, { status: 'waiting', activity: this.waitingActivity(agent), waitingOn: null })
         } else if (!done && !asking) {
-          const back = agent.doneSummary && agent.merge !== 'conflict' ? 'done' : 'idle'
+          const back = settledStatus(agent)
           this.update(callerTerminal, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
         }
         // A worker that kept working after report_done: commit and merge what it did since.
@@ -1086,17 +1101,28 @@ export class Missions implements ControlHandlers {
         break
       case 'SessionEnd':
         // A finished worker stays "done" when its session ends (e.g. after Merge to main).
-        if (!done) this.update(callerTerminal, { status: 'exited', waitingOn: null })
+        if (agent.status === 'waiting' && agent.doneSummary && agent.merge !== 'conflict') this.update(callerTerminal, { status: 'done', activity: 'reported done', waitingOn: null })
+        else if (!done) this.update(callerTerminal, { status: 'exited', waitingOn: null })
         break
     }
     // A lead's subagents fire its hooks too (with agent_id set). Notes are for the lead itself, so
     // they wait for one of its own tool calls rather than landing in a subagent's context.
-    const fromSubagent = typeof e.agent_id === 'string' && e.agent_id !== ''
     if ((e.hook_event_name === 'PreToolUse' || e.hook_event_name === 'UserPromptSubmit') && agent.notes.length && !fromSubagent) {
       const additionalContext = agent.notes.splice(0).join('\n')
       return JSON.stringify({ hookSpecificOutput: { hookEventName: e.hook_event_name, additionalContext } })
     }
     return null
+  }
+
+  private waitingActivity(a: Agent): string {
+    return `waiting on ${a.subagents} background task${a.subagents > 1 ? 's' : ''}`
+  }
+
+  /** Waiting ended (no background tasks left): back to done or idle. */
+  private settleWaiting(terminalId: string, a: Agent): void {
+    const back = settledStatus(a)
+    this.update(terminalId, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
+    if (a.notes.length) setTimeout(() => this.flushNotes(a), 800)
   }
 
   /** Backup status from `claude agents --json` (interactive sessions: busy | idle | waiting).
@@ -1105,6 +1131,13 @@ export class Missions implements ControlHandlers {
    *  working or at a permission prompt is idle. */
   reconcile(states: Map<string, string>): void {
     for (const agent of this.byTerminal.values()) {
+      // Stuck-counter recovery: a missed SubagentStop leaves `subagents` > 0 forever. Running
+      // subagents fire hooks constantly (each bumps lastActivityAt), so a long silence means they are gone.
+      if (agent.status === 'waiting' && agent.subagents > 0 && !agent.inTurn && Date.now() - agent.lastActivityAt > WAITING_STALE_MS) {
+        agent.subagents = 0
+        this.settleWaiting(agent.terminalId, agent)
+        continue
+      }
       // An interrupted turn fires no Stop: whatever the status, idle twice means the turn is over.
       if (agent.inTurn && states.get(agent.sessionId) === 'idle') {
         agent.turnIdlePolls = (agent.turnIdlePolls ?? 0) + 1
@@ -1141,7 +1174,7 @@ export class Missions implements ControlHandlers {
   /** Session ids worth polling for (live and not finished). */
   liveSessionIds(): string[] {
     return [...this.byTerminal.values()]
-      .filter((a) => a.status === 'working' || a.status === 'needs-you')
+      .filter((a) => a.status === 'working' || a.status === 'waiting' || a.status === 'needs-you')
       .map((a) => a.sessionId)
   }
 
@@ -1509,7 +1542,7 @@ export class Missions implements ControlHandlers {
     const line = text.replace(/\s+/g, ' ')
     if (a.status === 'exited') return
     a.lastActivityAt = Date.now()
-    if (!a.inTurn && !this.missions.get(a.missionId)?.paused && (a.status === 'idle' || a.status === 'done')) {
+    if (!a.inTurn && !this.missions.get(a.missionId)?.paused && (a.status === 'idle' || a.status === 'done' || a.status === 'waiting')) {
       this.terminals.write(a.terminalId, line)
       setTimeout(() => this.terminals.write(a.terminalId, '\r'), 500)
     } else {
@@ -1519,7 +1552,7 @@ export class Missions implements ControlHandlers {
 
   /** Types queued notes into an agent that has gone idle. */
   private flushNotes(a: Agent): void {
-    if (!a.notes.length || a.inTurn || this.missions.get(a.missionId)?.paused || (a.status !== 'idle' && a.status !== 'done')) return
+    if (!a.notes.length || a.inTurn || this.missions.get(a.missionId)?.paused || (a.status !== 'idle' && a.status !== 'done' && a.status !== 'waiting')) return
     const text = a.notes.splice(0).join(' ')
     this.terminals.write(a.terminalId, text)
     setTimeout(() => this.terminals.write(a.terminalId, '\r'), 500)
@@ -1766,6 +1799,9 @@ export class Missions implements ControlHandlers {
     if (!hadTurn && !agent.question && agent.status !== 'done') {
       agent.status = 'starting'
       agent.activity = 'restarted'
+    } else if (agent.status === 'waiting') {
+      agent.status = settledStatus(agent)
+      agent.activity = 'resumed after restart'
     } else if (agent.status === 'working' || agent.status === 'starting' || (agent.status === 'needs-you' && !agent.question)) {
       agent.status = hadTurn ? 'idle' : 'starting'
       agent.activity = hadTurn ? 'resumed after restart' : 'restarted'

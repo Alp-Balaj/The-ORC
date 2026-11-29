@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant, BaseEdge, Handle, MiniMap, Panel, Position, PanOnScrollMode, useNodesState, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Check, Circle, CircleDashed, Crown, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, Circle, CircleDashed, Crown, Hourglass, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
 import { layoutStacked, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
@@ -43,6 +43,7 @@ function Handles({ card }: { card: boolean }): React.JSX.Element {
 const barColor: Record<AgentView['status'], string> = {
   starting: 'bg-faint',
   working: 'bg-working',
+  waiting: 'bg-waiting',
   idle: 'bg-muted-foreground',
   'needs-you': 'bg-needs',
   done: 'bg-done',
@@ -52,6 +53,7 @@ const barColor: Record<AgentView['status'], string> = {
 const labelColor: Record<AgentView['status'], string> = {
   starting: 'text-muted-foreground',
   working: 'text-working',
+  waiting: 'text-waiting',
   idle: 'text-muted-foreground',
   'needs-you': 'text-needs',
   done: 'text-done',
@@ -172,6 +174,7 @@ function StatusGlyph({ status, crashed, className }: { status: AgentStatus; cras
   switch (status) {
     case 'needs-you': return <TriangleAlert aria-hidden className={cn('shrink-0 text-needs', className)} />
     case 'done': return <Check aria-hidden className={cn('shrink-0 text-done', className)} strokeWidth={3} />
+    case 'waiting': return <Hourglass aria-hidden className={cn('shrink-0 text-waiting', className)} />
     case 'working': return <LoaderCircle aria-hidden className={cn('shrink-0 text-working motion-safe:animate-spin', className)} />
     case 'exited': return <X aria-hidden className={cn('shrink-0 text-exited-foreground', className)} />
     case 'starting': return <CircleDashed aria-hidden className={cn('shrink-0 text-faint', className)} />
@@ -204,6 +207,7 @@ function ChipNode({ data }: NodeProps<Node<ChipNodeData>>): React.JSX.Element {
 
 function edgeStroke(status: AgentStatus): React.CSSProperties | undefined {
   if (status === 'working') return { stroke: 'var(--color-working)' }
+  if (status === 'waiting') return { stroke: 'var(--color-waiting)' }
   if (status === 'needs-you') return { stroke: 'var(--color-needs)' }
   return undefined
 }
@@ -260,6 +264,7 @@ function AutoFit({ shape }: { shape: string }): null {
 const summaryOrder: { status: AgentStatus; label: string }[] = [
   { status: 'needs-you', label: 'needs you' },
   { status: 'working', label: 'working' },
+  { status: 'waiting', label: 'waiting' },
   { status: 'idle', label: 'idle' },
   { status: 'starting', label: 'starting' },
   { status: 'done', label: 'done' },
@@ -309,6 +314,7 @@ function JumpTo({ focus }: { focus: { id: string; n: number } | null }): null {
 const miniColor: Record<AgentStatus, string> = {
   starting: 'var(--color-faint)',
   working: 'var(--color-working)',
+  waiting: 'var(--color-waiting)',
   idle: 'var(--color-muted-foreground)',
   'needs-you': 'var(--color-needs)',
   done: 'var(--color-done)',
