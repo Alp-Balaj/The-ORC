@@ -112,10 +112,26 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await missions.refreshTokens()
   await sleep(800)
 
+  // Layout: sidebar, terminal pane and right panel must all reach the bottom of the window.
+  const fillsWindow = (): Promise<{ band: boolean; h: number; bottoms: number[] }> => js(`(() => {
+    const els = ['aside', 'main', 'nav'].map((t) => document.querySelector(t)).filter(Boolean)
+    return { band: !!document.querySelector('[data-testid=ready-band]'), h: innerHeight, bottoms: els.map((e) => Math.round(e.getBoundingClientRect().bottom)) } })()`)
+  const checkFills = async (label: string): Promise<void> => {
+    const f = await fillsWindow()
+    check(`layout fills the window: ${label}`, f.bottoms.length >= 2 && f.bottoms.every((b) => Math.abs(b - f.h) <= 2), JSON.stringify(f))
+  }
+
   // Select mission 1 in the UI.
   await openMission(m1)
   await sleep(1200)
   await shot('replay-mission-1')
+  await checkFills('mission selected')
+  await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
+  await sleep(800)
+  await shot('replay-main-selected')
+  await checkFills('Main session selected')
+  await openMission(m1)
+  await sleep(500)
 
   const count = (sel: string): Promise<number> => js<number>(`document.querySelectorAll(${JSON.stringify(sel)}).length`)
   // A busy mission: a burst of hook events while its tree is on screen. The nodes must stay
@@ -215,10 +231,21 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=toggle-messages]')?.click()`)
 
   // Space b's mission, then stop mission 2 through its button.
+  hook(m3, 'coordinator', { hook_event_name: 'Stop' })
+  await sleep(500)
   await openMission(m3)
   await sleep(800)
   const headerB = await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)
   check('selecting the space-b mission switches the header', headerB.includes('space-b'), headerB)
+  await shot('replay-space-b-band')
+  await checkFills('space-b mission, ready band showing')
+  check('the ready band is showing for the space-b mission', (await fillsWindow()).band)
+  await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
+  await sleep(800)
+  await shot('replay-space-b-main-selected-band-hidden')
+  await checkFills('space-b mission with Main selected (band hidden)')
+  await openMission(m3)
+  await sleep(500)
   // Merge to main screen: diff, gate, Verifier, then the button.
   await js(`document.querySelector('[data-testid=open-merge]')?.click()`)
   // The diff loads from git after the screen opens: wait for it rather than a fixed sleep.
