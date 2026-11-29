@@ -217,9 +217,36 @@ export function App(): React.JSX.Element {
   const mainGraph = useMemo<AgentView[]>(() => {
     const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'merge' | 'conflictFiles' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, merge: null, conflictFiles: [], branch: null, cwd: '' }
     const root: AgentView = { ...blank, name: 'main', sessionName: main?.sessionName ?? 'orc-main', role: 'coordinator', parent: null, status: !main || main.status === 'off' ? 'exited' : main.status, inTurn: false, activity: main?.activity ?? '', sessionId: '', terminalId: mainTid, startedAt: 0 }
-    const coords = missions.filter((m) => m.repoPath === mainRoot).flatMap((m) => m.agents.filter((a) => a.role === 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: 'main' })))
+    // Each mission's coordinator under main, its shown workers under their parent (the coordinator or a lead).
+    // Keyed by sessionName: short agent names repeat across missions.
+    const coords = missions.filter((m) => m.repoPath === mainRoot).flatMap((m) => {
+      const coord = m.agents.find((a) => a.role === 'coordinator')
+      const session = new Map(m.agents.map((a) => [a.name, a.sessionName]))
+      const tops = m.agents.filter((a) => a.role === 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: 'main' }))
+      // A worker whose parent is no longer shown (a dismissed lead) hangs off the coordinator instead.
+      const shown = coord ? shownAgents(m) : []
+      const shownSessions = new Set(shown.map((a) => a.sessionName))
+      const workers = coord ? shown.filter((a) => a.role !== 'coordinator').map((a) => { const p = session.get(a.parent ?? ''); return { ...a, name: a.sessionName, parent: p && shownSessions.has(p) ? p : coord.sessionName } }) : []
+      return [...tops, ...workers]
+    })
     return [root, ...coords]
   }, [missions, main, mainRoot, mainTid])
+  // Which missions' workers are folded under their coordinator: finished missions start folded, running ones open.
+  // A user's click overrides the default until the app restarts.
+  const [mainFolds, setMainFolds] = useState<Record<string, boolean>>({})
+  const mainCollapsed = useMemo(() => {
+    const folded = new Set<string>()
+    for (const m of missions) {
+      if (m.repoPath !== mainRoot) continue
+      const coord = m.agents.find((a) => a.role === 'coordinator')
+      if (coord && (mainFolds[coord.sessionName] ?? m.state !== 'running')) folded.add(coord.sessionName)
+    }
+    return folded
+  }, [missions, mainRoot, mainFolds])
+  const toggleMainFold = useCallback((name: string): void => {
+    setMainFolds((prev) => ({ ...prev, [name]: !mainCollapsed.has(name) }))
+  }, [mainCollapsed])
+  const mainCollapse = useMemo(() => ({ collapsed: mainCollapsed, onToggle: toggleMainFold }), [mainCollapsed, toggleMainFold])
   const agent = shown.find((a) => a.terminalId === terminalId) ?? shown.find((a) => a.role === 'coordinator') ?? null
 
   useEffect(() => {
@@ -825,7 +852,9 @@ export function App(): React.JSX.Element {
         </div>
         <div className="h-[46%] min-h-45 border-b" data-testid="tree">
           {mainSelected ? (
-            <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} />
+            mainGraph.length > 1
+              ? <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} collapse={mainCollapse} />
+              : <div className="p-4 text-xs text-muted-foreground" data-testid="main-tree-empty">No missions in this repo yet. Start one, and its coordinator and workers appear here.</div>
           ) : mission && !dashRoot ? (
             <MissionTree agents={shown} feed={mission.feed} selected={agent?.terminalId ?? null} onSelect={selectAgent} showMessages={showMessages} />
           ) : (
