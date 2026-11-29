@@ -81,7 +81,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
         <button className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 rounded" data-nav onClick={() => setOpen(!open)} aria-expanded={open} data-testid="queue-toggle">
           {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
           <ListOrdered className="size-3 shrink-0" />
-          <span className="font-medium">Up next</span>
+          <span className="shrink-0 whitespace-nowrap font-medium">Up next</span>
           {pending > 0 && <span className="text-[11px] tabular-nums text-faint">{pending}</span>}
           {!open && nextItem && <span className="min-w-0 truncate text-[11px] font-normal text-faint" title={nextItem.title}>{nextItem.title}</span>}
           {running ? (

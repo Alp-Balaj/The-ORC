@@ -44,7 +44,7 @@ function Row({ a, busy, onAct }: { a: ClaudeAccountView; busy: boolean; onAct: (
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-base">
             <span className="truncate font-medium" title={a.name}>{a.name}</span>
-            {a.active && <span className="rounded-sm bg-accent/15 px-1.5 py-px text-2xs font-medium uppercase tracking-wider text-accent">Active</span>}
+            {a.active && <span className="rounded-sm bg-primary/15 px-1.5 py-px text-2xs font-medium uppercase tracking-wider text-primary">Active</span>}
           </div>
           <div className={cn('truncate text-xs', a.state === 'expired' || a.state === 'error' ? 'text-needs' : 'text-muted-foreground')} title={stateText(a)}>{stateText(a)}</div>
         </div>

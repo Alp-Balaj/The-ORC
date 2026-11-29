@@ -74,14 +74,14 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
                   <h3 className="mb-1.5 section-title">{group}</h3>
                   <ul>
                     {items.map((s) => (
-                      <li key={s.id} className="flex min-h-7 items-center justify-between gap-3 text-[12.5px]">
+                      <li key={s.id} className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-0.5 text-[12.5px]">
                         <span className="flex min-w-0 items-center gap-1.5 text-foreground">
                           {s.label}
                           {s.bindings.some((b) => b.scope === 'global') && (
                             <SquareTerminal className="size-3 shrink-0 text-faint" aria-label="Works in the terminal" />
                           )}
                         </span>
-                        <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                        <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
                           {s.bindings.map((b, i) => (
                             <span key={b.keys} className="flex items-center gap-1">
                               {i > 0 && <span className="text-[11px] text-faint">or</span>}

@@ -31,6 +31,8 @@ export function fakeLauncher(args: string[]): { command: string; args: string[] 
 export async function runReplay(c: ReplayCtx): Promise<void> {
   const { js, shot, check, log, sleep, missions } = c
   missions.launcher = fakeLauncher
+  await sleep(1500)
+  await c.shot('polish-select-a-mission-empty')
 
   // A second space: a throwaway repo inside the sandbox's own excluded .orc folder.
   const spaceB = join(c.sandbox, '.orc', 'space-b')
@@ -421,6 +423,66 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(testsM1)}]')?.click()`)
   await sleep(800)
   check('clicking a worker in Main opens its terminal', (await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)) === 'tests')
+
+  // app-polish final check: states nobody could screenshot before.
+  const esc = (): Promise<void> => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`)
+  const click = (sel: string): Promise<void> => js(`document.querySelector(${JSON.stringify(sel)})?.click()`)
+  await openMission(m2)
+  await sleep(500)
+  await click('[data-testid=header-settings]')
+  await sleep(400)
+  await shot('polish-settings-menu')
+  await click('[data-testid=open-shortcuts]')
+  await sleep(600)
+  await shot('polish-shortcuts-sheet')
+  await js(`[...document.querySelectorAll('[data-testid=new-mission-form] button')].find((b) => /Cancel/.test(b.textContent))?.click()`)
+  await esc(); await sleep(400)
+  await click('[data-testid=header-settings]'); await sleep(300)
+  await click('[data-testid=open-accounts]')
+  await sleep(1500)
+  await shot('polish-accounts-screen')
+  await esc(); await sleep(400)
+  await click('[data-testid=header-settings]'); await sleep(300)
+  await click('[data-testid=open-space-settings]')
+  await sleep(800)
+  await shot('polish-space-settings')
+  await esc(); await sleep(400)
+  await js(`window.dispatchEvent(new CustomEvent('orc:loop-setup', { detail: ${JSON.stringify(c.sandbox)} }))`)
+  await sleep(800)
+  await shot('polish-loop-setup')
+  await esc(); await sleep(400)
+  await click('[data-testid=space-settings-button]')
+  await sleep(600)
+  await js(`[...document.querySelectorAll('button')].find((b) => /Re-run onboarding/.test(b.textContent))?.click()`)
+  await sleep(900)
+  await shot('polish-onboarding')
+  await esc(); await sleep(400)
+  await shot('polish-after-dialogs-closed')
+  // Run app: starting (the integration worktree is slow) and failed (it throws).
+  await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: 'node -e "setTimeout(()=>{},60000)" # a deliberately long run command to check truncation in the starting panel' })`)
+  await sleep(300)
+  const realEnsure = missions.ensureIntegration.bind(missions)
+  missions.ensureIntegration = async () => { throw new Error('git worktree add failed: fatal: a branch named integration/x is already checked out at /some/very/long/path/to/another/worktree/that/should/wrap/inside/the/error/box') }
+  await click('[data-testid=run-app]')
+  await sleep(1500)
+  await shot('polish-run-app-failed')
+  missions.ensureIntegration = async (id: string) => { await sleep(4000); return realEnsure(id) }
+  await click('[data-testid=run-app]')
+  await sleep(1500)
+  await shot('polish-run-app-starting')
+  for (let i = 0; i < 30 && (await count('[data-testid=stop-app]')) === 0; i++) await sleep(300)
+  await click('[data-testid=stop-app]'); await sleep(1500)
+  missions.ensureIntegration = realEnsure
+  await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
+  // Ended lead session: the stopped mission's worker, selected.
+  await openMission(m1)
+  await sleep(500)
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
+  await sleep(900)
+  await shot('polish-ended-session')
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
+  await sleep(900)
+  await shot('polish-ended-coordinator')
 
   await runWideTree(c, start, stamp)
 }
