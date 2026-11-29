@@ -59,7 +59,7 @@ export interface AgentView {
 export interface FeedEntry {
   id: number
   at: number
-  kind: 'spawn' | 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc'
+  kind: 'spawn' | 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc' | 'waiting'
   /** Agent names within the mission (or "you"). */
   from: string
   to: string | null

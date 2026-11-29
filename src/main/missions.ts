@@ -1052,6 +1052,7 @@ export class Missions implements ControlHandlers {
         agent.subagents++
         // Own turn over (idle or done): waiting on the subagents, never done. Mid-turn stays working.
         if (!asking && !agent.inTurn && agent.status !== 'exited' && agent.status !== 'needs-you') {
+          if (agent.status !== 'waiting') this.feedWaiting(agent, true)
           this.update(callerTerminal, { status: 'waiting', activity: this.waitingActivity(agent), waitingOn: null })
         } else if (!done && !asking) this.update(callerTerminal, { status: 'working', waitingOn: null })
         break
@@ -1086,6 +1087,7 @@ export class Missions implements ControlHandlers {
         // A worker that has reported (and isn't in conflict) goes back to done, not idle.
         if (agent.subagents > 0) {
           // Its turn ended while background subagents keep writing code: waiting, nothing to commit yet.
+          if (!asking && agent.status !== 'waiting') this.feedWaiting(agent, true)
           if (!asking) this.update(callerTerminal, { status: 'waiting', activity: this.waitingActivity(agent), waitingOn: null })
         } else if (!done && !asking) {
           const back = settledStatus(agent)
@@ -1114,12 +1116,20 @@ export class Missions implements ControlHandlers {
     return null
   }
 
+  /** Feed entry when a lead starts or stops waiting on background tasks. */
+  private feedWaiting(a: Agent, on: boolean): void {
+    const mission = this.missions.get(a.missionId)
+    if (!mission) return
+    this.feed(mission, { kind: 'waiting', from: a.name, to: null, text: on ? `on ${a.subagents} background task${a.subagents > 1 ? 's' : ''}` : 'background tasks finished' })
+  }
+
   private waitingActivity(a: Agent): string {
     return `waiting on ${a.subagents} background task${a.subagents > 1 ? 's' : ''}`
   }
 
   /** Waiting ended (no background tasks left): back to done or idle. */
   private settleWaiting(terminalId: string, a: Agent): void {
+    this.feedWaiting(a, false)
     const back = settledStatus(a)
     this.update(terminalId, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
     if (a.notes.length) setTimeout(() => this.flushNotes(a), 800)

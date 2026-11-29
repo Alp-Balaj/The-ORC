@@ -118,6 +118,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           ? <StatusGlyph status={a.status} crashed={a.exitKind === 'crashed'} className="size-3" />
           : <StatusDot status={a.status} crashed={a.exitKind === 'crashed'} />}
         <span className={cn('min-w-0 flex-1 truncate font-medium', far ? 'text-[15px]' : 'text-[11.5px]')}>{a.name}</span>
+        {!far && a.status === 'waiting' && <span className="text-[10.5px] font-medium text-waiting">waiting</span>}
         {!far && a.tokens > 0 && <span className="text-[10.5px] tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
         {card}
       </div>
