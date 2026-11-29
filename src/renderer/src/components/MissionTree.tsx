@@ -3,23 +3,29 @@ import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant
 import '@xyflow/react/dist/style.css'
 import { Check, ChevronRight, Circle, CircleDashed, Crown, Hourglass, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
-import { layoutStacked, stackSizes } from '../../../shared/tree-layout'
+import { layoutStacked, leadColumns, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
 import { StatusDot, statusLabel } from './AgentCard'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
 /** `tab`: this node is the one stop in the tree that Tab reaches (roving tabindex). `level`: 1 coordinator, 2 lead, 3+ workers. `kids`: children shown under it. */
 /** `collapse`: only when the tree is given `collapse` (the Repo coordinators tree), for each top-level node: its fold state and how many workers sit under it. */
-type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; row: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; progress: Progress | null; reveal: boolean; tab: boolean; level: number; kids: number; collapse: { collapsed: boolean; hidden: number; toggle: () => void } | null }
+type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; row: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; progress: Progress | null; reveal: boolean; tab: boolean; level: number; kids: number; collapse: { collapsed: boolean; hidden: number; toggle: () => void } | null; label: string; leadsBusy: boolean }
 /** Opt-in fold for a tree whose top-level nodes are coordinators: names of the folded ones, and the toggle. */
 export interface TreeCollapse { collapsed: Set<string>; onToggle: (name: string) => void }
 type ChipNodeData = { kind: 'chip'; lead: string; count: number; crashed: number; expanded: boolean; dim: boolean; hit: boolean; tab: boolean; level: number }
 /** A lead's workers by outcome: finished OK, crashed, waiting on the owner, still going. */
-type Progress = { total: number; done: number; crashed: number; needs: number; active: number }
+/** `noun`: what the children are called in the counter ("leads" under a coordinator, else "workers"). `unstarted`: starting, not yet running. */
+type Progress = { total: number; done: number; crashed: number; needs: number; active: number; unstarted: number; noun: string }
 type TreeNodeData = AgentNodeData | ChipNodeData
 
 /** Below this zoom a node shows only a larger dot and its name. */
 const SemanticZoom = 0.6
+/** Longest name (in characters, middle-shortened with "…") that fits each card style: a full card's name
+ *  beside its dot and crown, a compact one-line row, and the far-zoom cards at their larger type. */
+const CardChars = 16
+const FarRowChars = 13
+const FarCardChars = 11
 const finished = (s: AgentStatus): boolean => s === 'done' || s === 'exited'
 // Handles are invisible anchor points; every edge names the one it uses.
 const hidden: React.CSSProperties = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, pointerEvents: 'none' }
@@ -32,7 +38,7 @@ function Handles({ card }: { card: boolean }): React.JSX.Element {
     <>
       {card
         ? <Handle id="in" type="target" position={Position.Top} style={hidden} />
-        : <Handle id="in" type="target" position={Position.Left} style={hidden} />}
+        : <Handle id="in" type="target" position={Position.Left} style={{ ...hidden, left: 0 }} />}
       {card && <Handle id="out" type="source" position={Position.Bottom} style={hidden} />}
       <Handle id="stack" type="source" position={Position.Bottom} style={trunkHandle} />
       <Handle id="msg-l" type="source" position={Position.Left} style={hidden} />
@@ -81,7 +87,13 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
   }
   const card = rect && !far ? <NodeHoverCard agent={a} rect={rect} parent={data.parent} lastLine={data.lastLine} /> : null
   const roleWord = a.role === 'coordinator' ? 'coordinator' : data.level === 2 ? 'team lead' : 'worker'
-  const state = a.exitKind === 'crashed' ? 'crashed' : statusLabel[a.status]
+  const crashed = a.exitKind === 'crashed'
+  // Display only: a coordinator whose leads are still going shows as waiting (data-status is unchanged).
+  const shown: AgentStatus = data.leadsBusy ? 'waiting' : a.status
+  const state = crashed ? 'crashed' : data.leadsBusy ? 'waiting on leads' : statusLabel[a.status]
+  const tokens = a.tokens > 0 ? formatTokens(a.tokens) : '—'
+  const counter = data.progress ? `${data.progress.done}/${data.progress.total} ${data.progress.noun} done` : null
+  const counterWords = data.progress ? `${data.progress.done} of ${data.progress.total} ${data.progress.noun} done` : null
   const item = {
     role: 'treeitem',
     tabIndex: data.tab ? 0 : -1,
@@ -89,14 +101,14 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
     'aria-level': data.level,
     'aria-selected': data.selected,
     'aria-expanded': data.collapse ? !data.collapse.collapsed : data.kids > 0 ? true : undefined,
-    'aria-label': `${a.name}, ${roleWord}, ${state}${data.progress ? `, ${data.progress.done} of ${data.progress.total} done` : ''}`
+    'aria-label': `${a.name}, ${roleWord}, ${state}${counterWords ? `, ${counterWords}` : ''}`
   } as const
   const base = cn(
     'cursor-pointer border border-border bg-card transition-colors hover:border-border-strong hover:bg-accent',
     a.status === 'needs-you' && !data.selected && 'border-needs/50 bg-needs/10 shadow-[0_0_0_3px] shadow-needs/15 hover:bg-needs/15',
-    a.status === 'exited' && a.exitKind !== 'crashed' && 'opacity-60',
-    a.exitKind === 'crashed' && !data.selected && 'border-destructive/50',
-    a.status === 'done' && !data.selected && 'opacity-70',
+    a.status === 'exited' && !crashed && 'opacity-60',
+    crashed && !data.selected && 'border-destructive/50',
+    a.status === 'done' && !data.selected && !data.leadsBusy && 'opacity-70',
     data.selected && 'border-primary/60 bg-selected shadow-[0_0_0_1px] shadow-primary/25 hover:bg-selected',
     data.hit && 'outline outline-2 outline-offset-1 outline-primary/60',
     data.dim && '!opacity-25'
@@ -112,19 +124,19 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
         style={{ width: '100%', height: '100%' }}
         className={cn(base, 'relative flex items-center gap-1.5 rounded-md pl-2.5 pr-2', data.reveal && 'orc-fold-in')}
       >
-        <span className={cn('absolute inset-y-0 left-0 w-[3px] rounded-l-md', a.exitKind === 'crashed' ? 'bg-destructive' : barColor[a.status])} />
+        <span className={cn('absolute inset-y-0 left-0 w-[3px] rounded-l-md', crashed ? 'bg-destructive' : barColor[shown])} />
         <Handles card={false} />
         {far
-          ? <StatusGlyph status={a.status} crashed={a.exitKind === 'crashed'} className="size-3" />
-          : <StatusDot status={a.status} crashed={a.exitKind === 'crashed'} />}
+          ? <StatusGlyph status={shown} crashed={crashed} className="size-3" />
+          : <StatusDot status={shown} crashed={crashed} />}
         {far ? (
-          <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{a.name}</span>
+          <span title={a.name} className="min-w-0 flex-1 truncate text-[15px] font-medium">{middle(data.label, FarRowChars)}</span>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[11.5px] font-medium leading-tight">{a.name}</span>
+            <span title={a.name} className="truncate text-[11.5px] font-medium leading-tight">{middle(data.label, 17)}</span>
             <span className="flex items-center gap-1.5 text-[10.5px] leading-tight">
-              <span className={cn('truncate', a.exitKind === 'crashed' ? 'text-destructive' : labelColor[a.status])}>{state}</span>
-              {a.tokens > 0 && <span className="tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
+              <span className={cn('truncate', crashed ? 'text-destructive' : labelColor[shown])}>{state}</span>
+              <span className="ml-auto shrink-0 tabular-nums text-faint">{tokens}</span>
             </span>
           </span>
         )}
@@ -142,14 +154,14 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
       style={{ width: stackSizes.cardW, height: stackSizes.cardH }}
       className={cn(base, 'relative rounded-lg py-1.5 pl-3 pr-2', far && 'flex items-center')}
     >
-      <span className={cn('absolute inset-y-0 left-0 w-[3px] rounded-l-lg', a.exitKind === 'crashed' ? 'bg-destructive' : barColor[a.status])} />
+      <span className={cn('absolute inset-y-0 left-0 w-[3px] rounded-l-lg', crashed ? 'bg-destructive' : barColor[shown])} />
       <Handles card />
       {!far && data.progress && <ProgressBar p={data.progress} />}
       <div className="flex min-w-0 items-center gap-1.5">
         {far
-          ? <StatusGlyph status={a.status} crashed={a.exitKind === 'crashed'} className="size-3.5" />
-          : <StatusDot status={a.status} crashed={a.exitKind === 'crashed'} />}
-        <span className={cn('truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{a.name}</span>
+          ? <StatusGlyph status={shown} crashed={crashed} className="size-3.5" />
+          : <StatusDot status={shown} crashed={crashed} />}
+        <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? middle(data.label, FarCardChars) : middle(data.label, CardChars)}</span>
         {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn('ml-auto shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
         {data.collapse && !far && (
           <button
@@ -164,30 +176,70 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
         )}
       </div>
       {!far && (
-        <div className="mt-1 flex justify-between gap-2 pl-3.5 text-[10.5px] text-muted-foreground">
-          <span className={cn('truncate', a.exitKind === 'crashed' ? 'text-destructive' : labelColor[a.status])}>{a.exitKind === 'crashed' ? 'crashed' : statusLabel[a.status]}</span>
-          {data.collapse?.collapsed && data.collapse.hidden > 0
-            ? <span className="shrink-0 rounded-sm bg-muted px-1 tabular-nums text-muted-foreground" data-testid="workers-badge">{data.collapse.hidden} {data.collapse.hidden === 1 ? 'worker' : 'workers'}</span>
-            : data.progress && <span className="shrink-0 tabular-nums" title={progressTitle(data.progress)}>{data.progress.done}/{data.progress.total}</span>}
-          {data.collapse && data.kids === 0 && (!data.collapse.collapsed || data.collapse.hidden === 0) && <span className="ml-auto shrink-0 whitespace-nowrap text-faint" data-testid="no-workers">no workers yet</span>}
-          {a.tokens > 0 && !data.progress && !data.collapse && <span className="ml-auto tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
-        </div>
+        <>
+          <div className="mt-1 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight">
+            <span className={cn('truncate', crashed ? 'text-destructive' : labelColor[shown])}>{state}</span>
+            <span className="ml-auto shrink-0 tabular-nums text-faint" data-testid="tokens">{tokens}</span>
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight text-muted-foreground">
+            {data.collapse?.collapsed && data.collapse.hidden > 0
+              ? <span className="rounded-sm bg-muted px-1 tabular-nums" data-testid="workers-badge">{data.collapse.hidden} {data.collapse.hidden === 1 ? 'worker' : 'workers'}</span>
+              : data.progress && <span className="truncate tabular-nums" title={progressTitle(data.progress)}>{counter}</span>}
+            {data.collapse && data.kids === 0 && (!data.collapse.collapsed || data.collapse.hidden === 0) && <span className="ml-auto shrink-0 whitespace-nowrap text-faint" data-testid="no-workers">no workers yet</span>}
+          </div>
+        </>
       )}
       {card}
     </div>
   )
 }
 
-const progressTitle = (p: Progress): string =>
-  [`${p.done}/${p.total} done`, p.needs && `${p.needs} need you`, p.crashed && `${p.crashed} crashed`].filter(Boolean).join(' · ')
+/** Shortens a name to `max` characters by keeping its first and last dash-separated words that
+ *  fit, so both ends read as words ("refactor…layout"). A single long word, or a first and last
+ *  word that cannot both fit, is cut by characters instead. */
+function middle(s: string, max: number): string {
+  if (s.length <= max) return s
+  const words = s.split('-')
+  const budget = max - 1 // one character for the ellipsis
+  if (words.length < 2 || words[0].length + words[words.length - 1].length > budget) return cutMiddle(s, max)
+  let lo = 0 // head = words[0..lo]
+  let hi = words.length - 1 // tail = words[hi..]
+  let head = words[0]
+  let tail = words[hi]
+  for (let grew = true; grew; ) {
+    grew = false
+    if (lo + 1 < hi) {
+      const h = words.slice(0, lo + 2).join('-')
+      if (h.length + tail.length <= budget) { lo++; head = h; grew = true }
+    }
+    if (hi - 1 > lo) {
+      const t = words.slice(hi - 1).join('-')
+      if (head.length + t.length <= budget) { hi--; tail = t; grew = true }
+    }
+  }
+  return `${head}…${tail}`
+}
 
-/** Thin segmented bar along the bottom of a lead card; one segment per worker. */
+/** Character cut: keeps the start and the end of a name. */
+function cutMiddle(s: string, max: number): string {
+  if (s.length <= max) return s
+  const keep = max - 1
+  const tail = Math.ceil(keep * 0.6)
+  return `${s.slice(0, keep - tail)}…${s.slice(s.length - tail)}`
+}
+
+const progressTitle = (p: Progress): string =>
+  [`${p.done} of ${p.total} ${p.noun} done`, p.active && `${p.active} active`, p.needs && `${p.needs} need you`, p.crashed && `${p.crashed} crashed`, p.unstarted && `${p.unstarted} not started`].filter(Boolean).join(' · ')
+
+/** Thin bar along the bottom of a card, scaled to the whole count: each slice is its share of
+ *  `total`, so the done slice is done/total and the rest of the track stays empty. Work still
+ *  going is not a fill (at 0 done the bar is only track), so only finished, needs-you and
+ *  crashed children are drawn. */
 function ProgressBar({ p }: { p: Progress }): React.JSX.Element {
-  const seg = (n: number, c: string): React.ReactNode => (n > 0 ? <span className={cn('h-full', c)} style={{ flex: n }} /> : null)
+  const seg = (n: number, c: string): React.ReactNode => (n > 0 ? <span className={cn('h-full', c)} style={{ width: `${(n / p.total) * 100}%` }} /> : null)
   return (
-    <div role="img" aria-label={progressTitle(p)} className="absolute inset-x-3 bottom-[3px] flex h-[3px] gap-px overflow-hidden rounded-full bg-border">
+    <div role="img" aria-label={progressTitle(p)} className="absolute inset-x-3 bottom-[3px] flex h-[3px] overflow-hidden rounded-full bg-border">
       {seg(p.done, 'bg-done')}
-      {seg(p.active, 'bg-working/60')}
       {seg(p.needs, 'bg-needs')}
       {seg(p.crashed, 'bg-destructive')}
     </div>
@@ -232,6 +284,7 @@ function ChipNode({ data }: NodeProps<Node<ChipNodeData>>): React.JSX.Element {
 }
 
 function edgeStroke(status: AgentStatus): React.CSSProperties | undefined {
+  if (status === 'starting') return { strokeDasharray: '3 3' }
   if (status === 'working') return { stroke: 'var(--color-working)' }
   if (status === 'waiting') return { stroke: 'var(--color-waiting)' }
   if (status === 'needs-you') return { stroke: 'var(--color-needs)' }
@@ -240,40 +293,69 @@ function edgeStroke(status: AgentStatus): React.CSSProperties | undefined {
 
 const nodeTypes = { agent: AgentNode, chip: ChipNode }
 
+/** A polyline with each interior corner rounded by up to `r` (never past half of either segment). */
+function roundedPath(pts: [number, number][], r = 6): string {
+  let d = `M ${pts[0][0]},${pts[0][1]}`
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1]
+    const [x, y] = pts[i]
+    const [nx, ny] = pts[i + 1]
+    const l1 = Math.hypot(x - px, y - py)
+    const l2 = Math.hypot(nx - x, ny - y)
+    if (!l1 || !l2) { d += ` L ${x},${y}`; continue }
+    const k = Math.min(r, l1 / 2, l2 / 2)
+    d += ` L ${x + ((px - x) * k) / l1},${y + ((py - y) * k) / l1} Q ${x},${y} ${x + ((nx - x) * k) / l2},${y + ((ny - y) * k) / l2}`
+  }
+  const last = pts[pts.length - 1]
+  return `${d} L ${last[0]},${last[1]}`
+}
 /** Down from the parent's trunk, then right into the stacked row: a file-tree elbow. */
 function ElbowEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: EdgeProps): React.JSX.Element {
-  return <BaseEdge path={`M ${sourceX},${sourceY} V ${targetY} H ${targetX}`} style={style} markerEnd={markerEnd} />
+  return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, targetY], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
 }
-/** Card to card: down from the bottom centre, across halfway, down into the top centre. */
-function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: EdgeProps): React.JSX.Element {
+/** Card to card: down from the bottom centre, across halfway, down into the top centre. A lead in a
+ *  lower row of wrapped leads (`data.gutter`) drops through the gap beside its column instead, so the
+ *  line never runs through the card above it. */
+function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd, data }: EdgeProps): React.JSX.Element {
+  const g = data as { gutter: number; yA: number; yB: number } | undefined
+  if (g) return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, g.yA], [g.gutter, g.yA], [g.gutter, g.yB], [targetX, g.yB], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
   const my = (sourceY + targetY) / 2
-  return <BaseEdge path={`M ${sourceX},${sourceY} V ${my} H ${targetX} V ${targetY}`} style={style} markerEnd={markerEnd} />
+  return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, my], [targetX, my], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
 }
 const edgeTypes = { elbow: ElbowEdge, step: StepEdge }
 const FitPad = 12
-const FitMinZoom = 0.6
+/** The default fit stays at least this zoom: leads wrap onto more rows rather than shrink below it. */
+const WrapZoom = 0.8
+/** Lowest zoom the fit goes to, so a wide tree lands whole in the pane (ReactFlow's own floor is 0.3). */
+const FitMinZoom = 0.3
+/** Room kept clear at the bottom of the pane for the overlays (zoom pill, and the legend above it). */
+const FitBottomLegend = 96
+const FitBottomZoom = 64
 
-/** The fit used by AutoFit and the Fit button: the whole tree in view, never below FitMinZoom. */
-function useFit(): () => void {
+/** The fit used by AutoFit and the Fit button: the whole tree in view, between the pane's edges
+ *  and the overlays at the bottom (`bottom` px), never below FitMinZoom. */
+function useFit(bottom: number): () => void {
   const { setViewport, getNodesBounds, getNodes } = useReactFlow()
   const store = useStoreApi()
   return useCallback((): void => {
     const { width: W, height: H } = store.getState()
     const b = getNodesBounds(getNodes())
     if (!W || !H || !b.width) return
-    const zoom = Math.max(FitMinZoom, Math.min(1, (W - 2 * FitPad) / b.width, (H - 2 * FitPad) / b.height))
+    const availW = W - 2 * FitPad
+    const availH = H - FitPad - bottom
+    const zoom = Math.max(FitMinZoom, Math.min(1, availW / b.width, availH / b.height))
     const x = (W - b.width * zoom) / 2 - b.x * zoom
-    const y = b.height * zoom + 2 * FitPad > H ? FitPad - b.y * zoom : (H - b.height * zoom) / 2 - b.y * zoom
+    const y = b.height * zoom > availH ? FitPad - b.y * zoom : FitPad + (availH - b.height * zoom) / 2 - b.y * zoom
     void setViewport({ x, y, zoom }, { duration: 200 })
-  }, [setViewport, getNodesBounds, getNodes, store])
+  }, [setViewport, getNodesBounds, getNodes, store, bottom])
 }
 
 /** Refits the view whenever the set of nodes changes, so a new worker is never off-screen,
  *  and 150ms after the panel stops changing size (not on every pixel of a drag).
  *  Never zooms below FitMinZoom: a tree taller than the panel is aligned to its top and
  *  scrolls instead. */
-function AutoFit({ shape }: { shape: string }): null {
-  const fit = useFit()
+function AutoFit({ shape, bottom }: { shape: string; bottom: number }): null {
+  const fit = useFit(bottom)
   const width = useStore((s) => s.width)
   const height = useStore((s) => s.height)
   useEffect(() => {
@@ -388,21 +470,21 @@ const zoomButton = 'flex size-7 items-center justify-center rounded-md text-mute
 /** Floating zoom pill: [out] [NN%] [in] | [fit]. Zoom steps and Fit use the same store as the canvas. */
 function EdgeLegend(): React.JSX.Element {
   const line = (color: string, dash?: string): React.JSX.Element => (
-    <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke={color} strokeWidth="1.5" strokeDasharray={dash} /></svg>
+    <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke={color} strokeWidth="1" strokeDasharray={dash} /></svg>
   )
   const item = 'flex items-center gap-1.5'
   return (
     <div data-testid="tree-legend" className="flex items-center gap-3 rounded-md border border-border bg-card px-2 py-1 text-[10.5px] text-muted-foreground shadow-sm">
       <span className={item}>{line('var(--color-edge)')}spawned</span>
-      <span className={item}>{line('var(--color-done)', '4 4')}message</span>
-      <span className={item}>{line('var(--color-destructive)', '4 4')}not sent</span>
+      <span className={item}>{line('var(--color-done)', '3 3')}message</span>
+      <span className={item}>{line('var(--color-destructive)', '3 3')}not sent</span>
     </div>
   )
 }
 
-function ZoomControls({ legend }: { legend: boolean }): React.JSX.Element {
+function ZoomControls({ legend, bottom }: { legend: boolean; bottom: number }): React.JSX.Element {
   const { zoomIn, zoomOut } = useReactFlow()
-  const fit = useFit()
+  const fit = useFit(bottom)
   const zoom = useStore((s) => s.transform[2])
   const minZoom = useStore((s) => s.minZoom)
   const maxZoom = useStore((s) => s.maxZoom)
@@ -500,10 +582,46 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     setTip({ x, y, ...d })
   }
   const starting = agents.length === 1 && agents[0].role === 'coordinator' && agents[0].status === 'starting'
+  // Leads per row: as many as keep the tree at WrapZoom or more in this pane (see leadColumns).
+  const [cols, setCols] = useState<number | null>(null)
+  useEffect(() => {
+    const el = paneRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setCols(leadColumns(e.contentRect.width - 2 * FitPad, WrapZoom)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [starting])
+  const bottom = showMessages ? FitBottomLegend : FitBottomZoom
 
   const { nodes, edges, shape } = useMemo(() => {
     const byName = new Map(agents.map((a) => [a.name, a]))
     const parentOf = (a: AgentView): string | null => (a.parent && byName.has(a.parent) ? a.parent : null)
+    // Display names: a lead or worker drops the prefix it shares (cut at a dash) with a sibling, when 3+ characters
+    // are left. Two siblings that would end up with the same label keep their full names.
+    const shortName = new Map<string, string>()
+    const siblings = new Map<string | null, string[]>()
+    for (const a of agents) if (a.role !== 'coordinator') { const p = parentOf(a); siblings.set(p, [...(siblings.get(p) ?? []), a.name]) }
+    for (const names of siblings.values()) {
+      const short = new Map<string, string>()
+      for (const n of names) {
+        let cut = 0
+        for (const m of names) {
+          if (m === n) continue
+          let i = 0
+          while (i < n.length && i < m.length && n[i] === m[i]) i++
+          const k = n.slice(0, i).lastIndexOf('-') + 1
+          if (k > cut && n.length - k >= 3) cut = k
+        }
+        short.set(n, cut > 0 ? n.slice(cut) : n)
+      }
+      const count = new Map<string, number>()
+      for (const v of short.values()) count.set(v, (count.get(v) ?? 0) + 1)
+      for (const [n, v] of short) shortName.set(n, count.get(v)! > 1 ? n : v)
+    }
+    // Display only: a coordinator that is idle or done while one of its leads still works reads as waiting on leads.
+    const busyParents = new Set<string>()
+    for (const x of allAgents) if (x.parent && (x.status === 'working' || x.status === 'waiting' || x.status === 'starting')) busyParents.add(x.parent)
+    const leadsBusy = new Set(allAgents.filter((a) => a.role === 'coordinator' && (a.status === 'idle' || a.status === 'done') && busyParents.has(a.name)).map((a) => a.name))
     // Depth and lead (depth-1 ancestor) of every agent; a cycle is cut where it repeats.
     const chain = (a: AgentView): string[] => {
       const up = [a.name]
@@ -537,18 +655,21 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     const folded = new Map<string, string>() // agent -> chip id
     for (const [lead, names] of foldedBy) if (!expanded.has(lead)) for (const n of names) folded.set(n, `chip:${lead}`)
 
+    // Each node's counter covers its direct children: a coordinator's leads, a lead's workers.
     const progressOf = new Map<string, Progress>()
     for (const a of agents) {
-      const lead = leadOf.get(a.name)
-      if (!lead) continue
-      const p = progressOf.get(lead) ?? { total: 0, done: 0, crashed: 0, needs: 0, active: 0 }
+      const parent = parentOf(a)
+      if (!parent) continue
+      const p = progressOf.get(parent) ?? { total: 0, done: 0, crashed: 0, needs: 0, active: 0, unstarted: 0, noun: '' }
       p.total++
       if (a.exitKind === 'crashed') p.crashed++
       else if (finished(a.status)) p.done++
       else if (a.status === 'needs-you') p.needs++
+      else if (a.status === 'starting') p.unstarted++
       else p.active++
-      progressOf.set(lead, p)
+      progressOf.set(parent, p)
     }
+    for (const [id, p] of progressOf) p.noun = byName.get(id)?.role === 'coordinator' ? 'leads' : 'workers'
     const revealed = new Set<string>()
     for (const [lead, names] of foldedBy) if (expanded.has(lead)) for (const n of names) revealed.add(n)
     const lastLineOf = new Map<string, string>()
@@ -558,7 +679,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       ...shown.map((a) => ({ id: a.name, parent: a.parent })),
       ...[...foldedBy.keys()].map((lead) => ({ id: `chip:${lead}`, parent: lead }))
     ]
-    const placed = new Map(layoutStacked(input).map((p) => [p.id, p]))
+    const placed = new Map(layoutStacked(input, stackSizes, cols ?? Infinity).map((p) => [p.id, p]))
     // Roving tab stop: the focused node if it is still shown, else the selected agent, else the coordinator.
     const presentIds = new Set([...shown.map((a) => a.name), ...[...foldedBy.keys()].map((lead) => `chip:${lead}`)])
     const selectedName = shown.find((a) => a.terminalId === selected)?.name
@@ -573,7 +694,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
         id: a.name,
         type: 'agent',
         position: { x: p?.x ?? 0, y: p?.y ?? 0 },
-        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, row: (p?.depth ?? 0) >= 2, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, progress: progressOf.get(a.name) ?? null, reveal: revealed.has(a.name), tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, kids: childCount.get(a.name) ?? 0, collapse: collapse && (p?.depth ?? 0) === 1 ? { collapsed: collapse.collapsed.has(a.name), hidden: hiddenUnder.get(a.name) ?? 0, toggle: () => collapse.onToggle(a.name) } : null },
+        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, row: (p?.depth ?? 0) >= 2, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, progress: progressOf.get(a.name) ?? null, reveal: revealed.has(a.name), tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, kids: childCount.get(a.name) ?? 0, collapse: collapse && (p?.depth ?? 0) === 1 ? { collapsed: collapse.collapsed.has(a.name), hidden: hiddenUnder.get(a.name) ?? 0, toggle: () => collapse.onToggle(a.name) } : null, label: shortName.get(a.name) ?? a.name, leadsBusy: leadsBusy.has(a.name) },
         // Fixed size: no node waits on a measurement to be shown.
         width: p?.w ?? stackSizes.cardW,
         height: p?.h ?? stackSizes.cardH,
@@ -596,12 +717,16 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       })
     }
     const isRow = (id: string): boolean => (placed.get(id)?.depth ?? 0) >= 2
+    // A lead below the first row of wrapped leads routes down the gutter beside its column (see StepEdge).
+    const firstLeadRow = stackSizes.cardH + stackSizes.gapY
     const tree = (source: string, target: string, status?: AgentStatus): Edge => {
       const animated = status === 'working'
       const style = status && edgeStroke(status)
-      return isRow(target)
-        ? { id: `tree:${source}>${target}`, source, target, sourceHandle: 'stack', targetHandle: 'in', type: 'elbow', animated, style }
-        : { id: `tree:${source}>${target}`, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'step', animated, style }
+      const t = placed.get(target)
+      if (isRow(target))
+        return { id: `tree:${source}>${target}`, source, target, sourceHandle: 'stack', targetHandle: 'in', type: 'elbow', animated, style }
+      const gutter = t && t.y > firstLeadRow ? { gutter: t.x - stackSizes.gapX / 2, yA: stackSizes.cardH + stackSizes.gapY / 2, yB: t.y - stackSizes.gapY / 2 } : undefined
+      return { id: `tree:${source}>${target}`, source, target, sourceHandle: 'out', targetHandle: 'in', type: 'step', animated, style, data: gutter }
     }
     const edges: Edge[] = shown.filter((a) => a.parent && placed.has(a.parent)).map((a) => tree(a.parent!, a.name, a.status))
     for (const lead of foldedBy.keys()) if (placed.has(lead)) edges.push(tree(lead, `chip:${lead}`))
@@ -643,7 +768,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       }
     }
     return { nodes, edges, shape: nodes.map((n) => `${n.id}@${n.position.x},${n.position.y}`).join(',') }
-  }, [agents, feed, selected, showMessages, expanded, filter, active, collapse, hiddenUnder])
+  }, [agents, allAgents, feed, selected, showMessages, expanded, filter, active, collapse, hiddenUnder, cols])
 
   // Focus mode: hovered node wins, else the selected one (unless the pane was clicked).
   const selectedName = selected && dismissed !== selected ? agents.find((a) => a.terminalId === selected)?.name ?? null : null
@@ -775,7 +900,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     )}
     <div ref={treeRef} role="tree" aria-label="Mission tree" onKeyDown={onTreeKeyDown} onFocus={onTreeFocus} className="relative h-full">
     <ReactFlowProvider>
-    <AutoFit shape={shape} />
+    <AutoFit shape={shape} bottom={bottom} />
     <JumpTo focus={focus} />
     <ReactFlow
       nodes={rfNodes}
@@ -809,7 +934,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       colorMode="dark"
     >
       <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--color-border)" />
-      <ZoomControls legend={showMessages} />
+      <ZoomControls legend={showMessages} bottom={bottom} />
       <TreeMiniMap />
     </ReactFlow>
     </ReactFlowProvider>

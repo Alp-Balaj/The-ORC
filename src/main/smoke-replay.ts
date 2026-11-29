@@ -415,6 +415,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('clicking a worker in Main opens its terminal', (await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)) === 'tests')
 
   await runWideTree(c, start, stamp)
+  await runNamesTree(c, start, stamp)
 }
 
 /** A wide mission: 1 coordinator, 3 leads, 8 workers (3/3/2). Two of api's workers are done,
@@ -533,4 +534,63 @@ export async function runWideTree(c: ReplayCtx, start: (repoPath: string, name: 
     missions.maxAgentsPerMission = limits.max
     missions.liveLimitFor = limits.live
   }
+}
+
+/** Tree polish: an idle coordinator whose leads still work (reads "waiting on leads"), sibling leads
+ *  with long similar names, a worker under one lead, and a lead with no transcript (so no token count: "—").
+ *  Screenshot only. */
+export async function runNamesTree(c: ReplayCtx, start: (repoPath: string, name: string, gating?: string) => Promise<string>, stamp: string): Promise<void> {
+  const { missions } = c
+  // Earlier missions in this space are still live, and this one has 9 agents: lift both caps for this step (as runWideTree does), restored after.
+  const limits = { max: missions.maxAgentsPerMission, live: missions.liveLimitFor }
+  missions.maxAgentsPerMission = 20
+  missions.liveLimitFor = () => 50
+  try {
+    await namesTreeSteps(c, start, stamp)
+  } finally {
+    missions.maxAgentsPerMission = limits.max
+    missions.liveLimitFor = limits.live
+  }
+}
+
+async function namesTreeSteps(c: ReplayCtx, start: (repoPath: string, name: string, gating?: string) => Promise<string>, stamp: string): Promise<void> {
+  const { js, shot, log, sleep, missions } = c
+  const name = `smoke-r-names-${stamp}`
+  const m = await start(c.sandbox, name, 'none')
+  const id = (a: string): string => `${m}:${a}`
+  const withTranscript = (a: string, e: Record<string, unknown>): void => void missions.hookEvent(id(a), { transcript_path: c.transcriptFixture, ...e } as never)
+  // refactor-... shares no prefix with its siblings (middle ellipsis); ui-fix and api-fix would both shorten to "fix" (full names).
+  const leads = ['improve-tree-labels', 'improve-tree-edges', 'perf-security-audit', 'perf-security-fixes', 'refactor-mission-tree-layout']
+  withTranscript('coordinator', { hook_event_name: 'SessionStart' })
+  for (const lead of leads) await missions.spawnAgent(id('coordinator'), lead, `Lead ${lead}.`)
+  await missions.spawnAgent(id('improve-tree-labels'), 'label-fix', 'Fix the tree labels.')
+  await missions.spawnAgent(id('improve-tree-edges'), 'ui-fix', 'Fix the UI edges.')
+  await missions.spawnAgent(id('improve-tree-edges'), 'api-fix', 'Fix the API edges.')
+  for (const a of [...leads.slice(0, 3), 'label-fix', 'ui-fix', 'api-fix']) withTranscript(a, { hook_event_name: 'SessionStart' })
+  withTranscript('improve-tree-labels', { hook_event_name: 'UserPromptSubmit', prompt: 'work on the labels' })
+  withTranscript('label-fix', { hook_event_name: 'UserPromptSubmit', prompt: 'fix the labels' })
+  withTranscript('improve-tree-edges', { hook_event_name: 'UserPromptSubmit', prompt: 'work on the edges' })
+  withTranscript('perf-security-audit', { hook_event_name: 'Stop' })
+  withTranscript('refactor-mission-tree-layout', { hook_event_name: 'Stop' })
+  // No transcript for this lead: its tokens stay 0.
+  missions.hookEvent(id('perf-security-fixes'), { hook_event_name: 'UserPromptSubmit', prompt: 'harden the endpoints' } as never)
+  // The coordinator has finished its turn and is waiting on its leads.
+  withTranscript('coordinator', { hook_event_name: 'Stop' })
+  await missions.refreshTokens()
+  await sleep(600)
+  await js(`(() => { const b = document.querySelector('[data-testid=mission][data-mission=${JSON.stringify(name)}] button'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click() })()`)
+  await sleep(1500)
+  const labels = await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node]')].map((n) => n.getAttribute('aria-label'))`)
+  log(`names tree nodes: ${JSON.stringify(labels)}`)
+  await shot('tree-names-waiting-on-leads')
+  // The default fit shows full cards (at or above SemanticZoom 0.6) with the coordinator's status.
+  const fitView = await js<{ zoom: number; coord: string }>(`(() => ({ zoom: +(/scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? '')?.[1] ?? -1), coord: document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.textContent ?? '' }))()`)
+  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && fitView.coord.includes('waiting on leads'), JSON.stringify(fitView))
+  // Zoomed in, the card labels (middle-shortened) are readable, but the tree is wider than the pane:
+  // log them, then fit again so the last state shows every node.
+  for (let i = 0; i < 3; i++) { await js(`document.querySelector('[aria-label="Zoom in"]')?.click()`); await sleep(250) }
+  await sleep(400)
+  log(`names tree labels zoomed: ${JSON.stringify(await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node] span[title]')].map((n) => n.textContent)`))}`)
+  await js(`document.querySelector('[aria-label="Fit to view"]')?.click()`)
+  await sleep(600)
 }
