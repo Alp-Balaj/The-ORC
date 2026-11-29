@@ -35,9 +35,9 @@ export function ModelFields({ draft, onChange, inherited, label = 'Models' }: {
   const set = Object.values(draft).filter((v) => v.trim()).length
   const [open, setOpen] = useState(set > 0)
   return (
-    <div className="text-[12px]">
-      <button type="button" className="flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="models-toggle">
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+    <div className="text-sm">
+      <button type="button" className="flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="models-toggle" title={open ? 'Hide model overrides' : 'Show model overrides'}>
+        {open ? <ChevronDown className="size-3" aria-hidden /> : <ChevronRight className="size-3" aria-hidden />}
         {label}
         {set > 0 && <span className="text-faint">· {set} set</span>}
       </button>
@@ -47,9 +47,10 @@ export function ModelFields({ draft, onChange, inherited, label = 'Models' }: {
             const base = inherited && r in inherited ? inherited[r] : DefaultRoleModels[r]
             return (
               <label key={r} className="contents">
-                <span className="text-[11px] text-muted-foreground">{roleLabel[r]}</span>
+                <span className="text-xs text-muted-foreground">{roleLabel[r]}</span>
                 <Input
-                  className="h-6 px-2 text-[12px]"
+                  className="h-6 px-2 text-sm"
+                  aria-label={`${roleLabel[r]} model`}
                   list={`models-${r}`}
                   value={draft[r]}
                   placeholder={base ?? nullWord(r)}
