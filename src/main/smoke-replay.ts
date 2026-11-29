@@ -166,6 +166,15 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     js<string>(`document.querySelector('[data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')?.dataset.status ?? ''`)
   const want: Record<string, string> = { coordinator: 'needs-you', navbar: 'working', 'post-api': 'needs-you', tests: 'done' }
   for (const [a, s] of Object.entries(want)) check(`tree node ${a} is ${s}`, (await statusOf(a)) === s, await statusOf(a))
+  // A done lead whose background subagents start is waiting (not done); the last stop settles it back.
+  hook(m1, 'tests', { hook_event_name: 'Stop' })
+  hook(m1, 'tests', { hook_event_name: 'SubagentStart' })
+  await sleep(500)
+  check('done lead with a running subagent is waiting', (await statusOf('tests')) === 'waiting', await statusOf('tests'))
+  await shot('replay-waiting')
+  hook(m1, 'tests', { hook_event_name: 'SubagentStop' })
+  await sleep(300)
+  check('…and done again when the last subagent stops', (await statusOf('tests')) === 'done', await statusOf('tests'))
   // React Flow draws edges only after it has measured the nodes: poll, don't read once.
   const settle = async (sel: string, want: (n: number) => boolean): Promise<number> => {
     let n = 0
