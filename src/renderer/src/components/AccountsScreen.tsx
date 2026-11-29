@@ -1,5 +1,5 @@
 import { dialogPanel } from './ui/dialog'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Copy, Loader2, UserRound, X } from 'lucide-react'
 import type { GithubAccountView } from '../../../shared/types'
 import { Button } from './ui/button'
@@ -12,6 +12,14 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
   const [view, setView] = useState<GithubAccountView | null>(null)
   const [waiting, setWaiting] = useState(false) // a connect call is in flight
   const [copied, setCopied] = useState(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const returnTo = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
+    return () => returnTo?.focus?.()
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -77,8 +85,8 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
     )
   } else if (gh.state === 'missing') {
     github = (
-      <p className="text-[12.5px] text-muted-foreground" data-testid="github-missing">
-        Pushing needs the GitHub CLI (<code className="font-mono text-[12px]">gh</code>), which is not installed. Install it from{' '}
+      <p className="text-sm text-muted-foreground" data-testid="github-missing">
+        Pushing needs the GitHub CLI (<code className="font-mono text-sm">gh</code>), which is not installed. Install it from{' '}
         <a className="text-foreground underline underline-offset-2" href="https://cli.github.com" target="_blank" rel="noreferrer">
           https://cli.github.com
         </a>
@@ -88,7 +96,7 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
   } else if (gh.state === 'disconnected') {
     github = (
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[12.5px] text-muted-foreground">Not connected. Connect a GitHub account to push branches.</p>
+        <p className="text-sm text-muted-foreground">Not connected. Connect a GitHub account to push branches.</p>
         <Button size="sm" variant="outline" disabled={waiting} onClick={() => void connect()} data-testid="github-connect">
           Connect
         </Button>
@@ -100,14 +108,14 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
       <div className="space-y-2.5" data-testid="github-connecting">
         {code ? (
           <>
-            <p className="text-[12.5px] text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               Enter this one-time code at{' '}
               <a className="text-foreground underline underline-offset-2" href={gh.connecting?.url} target="_blank" rel="noreferrer">
                 {gh.connecting?.url}
               </a>
             </p>
             <div className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2">
-              <span className="font-mono text-[20px] font-semibold tracking-[0.2em] tabular-nums" data-testid="github-code">{code}</span>
+              <span className="font-mono text-xl font-semibold tracking-[0.2em] tabular-nums" data-testid="github-code">{code}</span>
               <Button size="sm" variant="ghost" onClick={() => void copyCode(code)} title="Copy code" aria-label="Copy code">
                 {copied ? <CheckCircle2 /> : <Copy />}
                 {copied ? 'Copied' : 'Copy'}
@@ -115,7 +123,7 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
             </div>
           </>
         ) : (
-          <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="animate-spin" /> Waiting for GitHub&apos;s one-time code…
           </p>
         )}
@@ -130,11 +138,11 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
     github = (
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium" data-testid="github-user">
+          <div className="flex items-center gap-1.5 text-base font-medium" data-testid="github-user">
             <CheckCircle2 className="text-faint" />
-            <span className="truncate">@{gh.user}</span>
+            <span className="truncate" title={`@${gh.user}`}>@{gh.user}</span>
           </div>
-          <p className="mt-0.5 text-[11.5px] text-faint">Push to GitHub uses this account.</p>
+          <p className="mt-0.5 text-xs text-faint">Push to GitHub uses this account.</p>
         </div>
         <Button size="sm" variant="outline" onClick={() => void act(() => window.orc.githubDisconnect())} data-testid="github-disconnect">
           Disconnect
@@ -152,10 +160,15 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
         aria-modal="true"
         aria-label="Accounts"
         data-testid="accounts-screen"
-        className={dialogPanel("md")}
+        ref={panelRef}
+        tabIndex={-1}
+        className={dialogPanel("md", "outline-none")}
       >
         <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
-          <h2 className="text-[14px] font-semibold">Accounts</h2>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold">Accounts</h2>
+            <p className="text-xs text-muted-foreground">GitHub for pushing branches, and Claude logins for missions.</p>
+          </div>
           <Button variant="ghost" size="icon" onClick={onClose} title="Close (Esc)" aria-label="Close">
             <X />
           </Button>
@@ -168,7 +181,7 @@ export function AccountsScreen({ open, onClose }: { open: boolean; onClose: () =
             {github}
             {gh?.error && (
               <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
-                <p className="min-w-0 text-[12px] text-destructive" role="alert" data-testid="github-error">{gh.error}</p>
+                <p className="min-w-0 text-sm text-destructive" role="alert" data-testid="github-error">{gh.error}</p>
                 <Button size="sm" variant="outline" disabled={waiting} onClick={retry} data-testid="github-retry">
                   Retry
                 </Button>

@@ -61,7 +61,7 @@ export function AutopilotSwitch({ root, showLabel = false }: { root: string | nu
       disabled={disabled}
       onClick={toggle}
       title={tip}
-      className={cn('flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-1 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:opacity-40', error && 'text-destructive')}
+      className={cn('flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-1 py-0.5 text-2xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40', error && 'text-destructive')}
       data-testid="autopilot-switch"
       data-state={state}
     >

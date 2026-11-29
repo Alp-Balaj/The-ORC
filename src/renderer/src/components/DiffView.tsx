@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { FileDiff } from 'lucide-react'
 import type { DiffView as Diff } from '../../../shared/types'
 import { cn } from '../lib/utils'
+import { Button } from './ui/button'
 
 type Row =
   | { kind: 'hunk'; text: string }
@@ -70,12 +71,18 @@ function splitPath(p: string): [string, string] {
 
 const gutter = 'w-8 shrink-0 select-none pr-1.5 text-right tabular-nums text-faint'
 
+/** Diffs longer than this many rendered rows start collapsed until a file is picked or the user opts in. */
+const LARGE_DIFF_ROWS = 4000
+
 /** Read-only diff: a file list and the unified patch, one file at a time or all. */
 export function DiffView({ diff }: { diff: Diff }): React.JSX.Element {
   const [file, setFile] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
   const sections = useMemo(() => parse(diff.patch), [diff.patch])
+  const totalRows = useMemo(() => sections.reduce((n, s) => n + s.rows.length, 0), [sections])
   const stats = useMemo(() => new Map(diff.files.map((f) => [f.path, f])), [diff.files])
-  const shown = file ? sections.filter((s) => s.path === file || s.newPath === file) : sections
+  const large = !file && !showAll && totalRows > LARGE_DIFF_ROWS
+  const shown = large ? [] : file ? sections.filter((s) => s.path === file || s.newPath === file) : sections
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border" data-testid="diff">
@@ -84,7 +91,7 @@ export function DiffView({ diff }: { diff: Diff }): React.JSX.Element {
           Files <span className="ml-auto tabular-nums normal-case">{diff.files.length}</span>
         </div>
         <button
-          className={cn('mx-1 flex cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground', !file && 'bg-selected text-foreground')}
+          className={cn('mx-1 flex cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground', !file && 'bg-selected text-foreground')}
           onClick={() => setFile(null)}
         >
           <FileDiff className="size-3.5 text-muted-foreground" /> All files
@@ -96,23 +103,23 @@ export function DiffView({ diff }: { diff: Diff }): React.JSX.Element {
               key={f.path}
               data-testid="diff-file"
               title={f.path}
-              className={cn('mx-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left font-mono text-[12px] transition-colors hover:bg-accent', file === f.path && 'bg-selected')}
+              className={cn('mx-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left font-mono text-sm transition-colors hover:bg-accent', file === f.path && 'bg-selected')}
               onClick={() => setFile(f.path)}
             >
               <span className="flex min-w-0 flex-1 flex-col leading-tight">
                 <span className="truncate text-foreground">{name}</span>
-                {dir && <span className="truncate text-[10.5px] text-faint">{dir}</span>}
+                {dir && <span className="truncate text-2xs text-faint">{dir}</span>}
               </span>
-              <span className="shrink-0 text-[10.5px] tabular-nums text-working">+{f.added}</span>
-              <span className="shrink-0 text-[10.5px] tabular-nums text-destructive">−{f.removed}</span>
+              <span className="shrink-0 text-2xs tabular-nums text-working">+{f.added}</span>
+              <span className="shrink-0 text-2xs tabular-nums text-destructive">−{f.removed}</span>
             </button>
           )
         })}
       </div>
       <div className="flex min-w-0 flex-1 flex-col bg-panel">
-      <div className="border-b border-border bg-background px-2 py-1.5 text-[12px] min-[1600px]:hidden">
+      <div className="border-b border-border bg-background px-2 py-1.5 text-sm min-[1600px]:hidden">
         <select
-          className="max-w-full truncate rounded-md border border-input bg-panel px-2 py-1 font-mono text-[12px] text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="max-w-full truncate rounded-md border border-input bg-panel px-2 py-1 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           value={file ?? ''}
           onChange={(e) => setFile(e.target.value || null)}
         >
@@ -123,29 +130,34 @@ export function DiffView({ diff }: { diff: Diff }): React.JSX.Element {
         </select>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {shown.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">No changes.</div>
+        {large ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground" data-testid="diff-large">
+            <p>Large diff: {totalRows.toLocaleString()} lines in {diff.files.length} files. Pick a file to view it, or show everything.</p>
+            <Button size="sm" variant="outline" onClick={() => setShowAll(true)}>Show all</Button>
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground" data-testid="diff-empty">No changes.</div>
         ) : (
-          <div className="flex w-max min-w-full flex-col gap-3 p-2 min-[1600px]:p-3 font-mono text-[12px] leading-[1.5]">
+          <div className="flex w-max min-w-full flex-col gap-3 p-2 min-[1600px]:p-3 font-mono text-sm leading-[1.5]">
             {shown.map((s) => {
               const st = stats.get(s.path) ?? stats.get(s.newPath)
               const [dir, name] = splitPath(s.newPath)
               return (
                 <div key={s.path} className="rounded-md border border-border">
                   <div className="sticky top-0 z-10 flex items-center gap-2 rounded-t-md border-b border-border bg-card px-3 py-1.5">
-                    <span className="whitespace-pre">
+                    <span className="whitespace-pre" title={s.newPath}>
                       {s.label === 'renamed' && <span className="text-muted-foreground">{s.path} → </span>}
                       <span className="text-faint">{dir}</span>
                       <span className="font-medium text-foreground">{name}</span>
                     </span>
-                    {s.label && <span className="rounded-sm border border-border-strong px-1.5 text-[10.5px] leading-4 text-muted-foreground">{s.label}</span>}
+                    {s.label && <span className="rounded-sm border border-border-strong px-1.5 text-2xs leading-4 text-muted-foreground">{s.label}</span>}
                     <span className="ml-auto pl-4 tabular-nums text-working">+{st?.added ?? s.added}</span>
                     <span className="tabular-nums text-destructive">−{st?.removed ?? s.removed}</span>
                   </div>
                   <div className="overflow-hidden rounded-b-md">
                     {s.rows.map((r, i) =>
                       r.kind === 'hunk' ? (
-                        <div key={i} className="whitespace-pre bg-done/5 px-3 text-[11px] text-done/80">{r.text}</div>
+                        <div key={i} className="whitespace-pre bg-done/5 px-3 text-xs text-done/80">{r.text}</div>
                       ) : r.kind === 'note' ? (
                         <div key={i} className="whitespace-pre px-3 text-faint">{r.text}</div>
                       ) : (

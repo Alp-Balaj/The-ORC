@@ -1,6 +1,6 @@
 import { openLoopSetup } from './LoopSetupDialog'
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CirclePause, GripVertical, ListOrdered, LoaderCircle, Pause, Play, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Circle, CircleCheck, CirclePause, GripVertical, ListOrdered, LoaderCircle, Pause, Play, Trash2 } from 'lucide-react'
 import type { PermissionMode, PlanUsageView, QueueItem, QueueView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
@@ -31,6 +31,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
 }): React.JSX.Element {
   const items = queue?.items ?? []
   const pending = items.filter((i) => i.status !== 'done').length
+  const nextItem = items.find((i) => i.status === 'running') ?? items.find((i) => i.status === 'queued')
   const doneCount = items.length - pending
   const [open, setOpen] = useState(false)
   const [title, setTitle] = useState('')
@@ -75,15 +76,16 @@ export function QueuePanel({ root, queue, onSelectMission }: {
   const dragFrom = items.findIndex((i) => i.id === drag)
 
   return (
-    <div className="ml-2.5 mt-0.5 border-l border-border/50 pl-1.5" data-testid="queue" data-running={running}>
+    <div className="ml-2.5 mt-1.5 border-l border-dashed border-border/60 pl-1.5" data-testid="queue" data-running={running}>
       <div className="group/q flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent">
-        <button className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left hover:text-foreground" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="queue-toggle">
+        <button className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 rounded" data-nav onClick={() => setOpen(!open)} aria-expanded={open} data-testid="queue-toggle">
           {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
           <ListOrdered className="size-3 shrink-0" />
-          <span className="font-medium">Queue</span>
+          <span className="shrink-0 whitespace-nowrap font-medium">Up next</span>
           {pending > 0 && <span className="text-[11px] tabular-nums text-faint">{pending}</span>}
+          {!open && nextItem && <span className="min-w-0 truncate text-[11px] font-normal text-faint" title={nextItem.title}>{nextItem.title}</span>}
           {running ? (
-            <span className="size-1.5 rounded-full bg-working animate-orc-pulse" title="Queue running" />
+            <span className="size-1.5 shrink-0 rounded-full bg-working animate-orc-pulse" title="Queue running" />
           ) : queue?.pausedReason ? (
             <span className="size-1.5 rounded-full bg-needs" title="Queue paused" />
           ) : null}
@@ -109,7 +111,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
         <div className="space-y-1 pb-1.5 pt-0.5">
           {items.length === 0 && (
             <div className="px-1.5 text-[11px] leading-snug text-faint" data-testid="queue-empty">
-              No tasks yet. Each task becomes its own mission, started when the one before it is verified.{' '}
+              Nothing queued. Each task becomes its own mission, started when the one before it is verified.{' '}
               <button type="button" className="cursor-pointer underline hover:text-foreground" onClick={() => openLoopSetup(root)} data-testid="queue-loop-setup">Set up a loop</button> to have it fill itself.
             </div>
           )}
@@ -152,7 +154,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
                       {canDrag ? (
                         <GripVertical className="absolute left-1.5 top-1/2 size-3 -translate-y-1/2 cursor-grab text-faint opacity-0 group-hover/item:opacity-100" />
                       ) : null}
-                      <StatusIcon status={it.status} className={canDrag ? 'group-hover/item:opacity-0' : undefined} />
+                      {canDrag ? <span className="w-3 shrink-0 text-center text-[10.5px] tabular-nums text-faint group-hover/item:opacity-0">{items.filter((x) => x.status === 'queued').indexOf(it) + 1}</span> : <StatusIcon status={it.status} />}
                       {it.status === 'running' && it.missionId ? (
                         <button className="min-w-0 cursor-pointer truncate text-left text-[12px] font-medium text-foreground hover:underline" onClick={() => onSelectMission(it.missionId!)} title={`Open mission ${it.missionName ?? ''}`} data-testid="queue-item-mission">
                           {it.title}
@@ -208,13 +210,12 @@ export function QueuePanel({ root, queue, onSelectMission }: {
               add()
             }}
           >
-            <label htmlFor="queue-title" className="block text-[11px] font-medium text-muted-foreground">New task</label>
+            <label htmlFor="queue-title" className="sr-only">New task</label>
             <div className="flex gap-1">
               <Input
                 id="queue-title"
-                autoFocus
                 className="h-7 text-[12px]"
-                placeholder="e.g. Add a dark mode toggle to settings"
+                placeholder="Add a task (Enter)" title="Each task runs as its own mission, one after another"
                 value={title}
                 aria-invalid={titleError ? true : undefined}
                 aria-describedby="queue-title-help"
@@ -224,9 +225,6 @@ export function QueuePanel({ root, queue, onSelectMission }: {
                 }}
                 data-testid="queue-title"
               />
-              <Button type="button" size="icon-sm" variant="ghost" className={cn('size-7 shrink-0', showDetails && 'text-foreground')} title="Add details" aria-label="Add details" aria-pressed={showDetails} onClick={() => setShowDetails(!showDetails)}>
-                <Plus />
-              </Button>
               <Button type="submit" size="sm" className="h-7 shrink-0 px-2.5" data-testid="queue-add">
                 Add
               </Button>
@@ -234,9 +232,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
             {titleError ? (
               <div className="text-[11px] text-destructive" role="alert">{titleError}</div>
             ) : (
-              <div id="queue-title-help" className="text-[11px] leading-snug text-faint">
-                Each task runs as its own mission, one after another. Press Enter to add.
-              </div>
+              <div id="queue-title-help" className="sr-only">Each task runs as its own mission, one after another. Press Enter to add.</div>
             )}
             {showDetails && (
               <textarea
@@ -253,11 +249,17 @@ export function QueuePanel({ root, queue, onSelectMission }: {
                 data-testid="queue-details"
               />
             )}
-            {!running && pending > 0 && (
-              <NativeSelect className="h-7 px-1.5 text-[11px] text-muted-foreground" value={permissionMode} onChange={(e) => setMode(e.target.value as PermissionMode)} title="Permission mode for the missions the queue starts" data-testid="queue-mode">
-                {modeOptions.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-              </NativeSelect>
-            )}
+            <div className="flex items-center gap-1.5">
+              {!running && pending > 0 && (
+                <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="shrink-0">Mode</span>
+                  <NativeSelect className="h-6 min-w-0 flex-1 px-1.5 text-[11px] text-muted-foreground" value={permissionMode} onChange={(e) => setMode(e.target.value as PermissionMode)} title="Permission mode for the missions the queue starts" data-testid="queue-mode">
+                    {modeOptions.map((m) => <option key={m.value} value={m.value}>{m.short}</option>)}
+                  </NativeSelect>
+                </label>
+              )}
+              <button type="button" className="ml-auto shrink-0 cursor-pointer rounded text-[11px] text-muted-foreground hover:text-foreground" aria-pressed={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Add details'}</button>
+            </div>
           </form>
         </div>
       )}

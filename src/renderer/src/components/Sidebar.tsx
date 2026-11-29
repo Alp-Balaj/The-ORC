@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpDown, ChevronDown, CircleCheck, ChevronRight, Compass, FolderGit2, FolderPlus, MonitorPlay, Plus, Settings2, Upload, X } from 'lucide-react'
-import { shownAgents, type AppRunView, type Gating, type MainSessionView, type MissionView, type PermissionMode, type PlanUsageView, type QueueView, type SpaceView } from '../../../shared/types'
+import { type AppRunView, type Gating, type MainSessionView, type MissionView, type PermissionMode, type PlanUsageView, type QueueView, type SpaceView } from '../../../shared/types'
 import { isMac, onShortcut, withHint } from '../lib/shortcuts'
 import { missionReady } from '../lib/ready'
-import { cn, formatTokens } from '../lib/utils'
+import { cn } from '../lib/utils'
 import { getMissionSort, MISSION_SORTS, saveMissionSort, sortMissions, type MissionSort } from '../lib/missionSort'
 import { missionAttention, tierBg, tierGlow, topTier } from '../lib/attention'
 import { IntegratedBadge, integratedState } from './IntegratedBadge'
-import { AgentCard, StatusDot, statusLabel } from './AgentCard'
+import { StatusDot, statusLabel } from './AgentCard'
 import { LOOP_SETUP_EVENT, LoopSetupDialog } from './LoopSetupDialog'
 import { OnboardingDialog } from './OnboardingDialog'
 import { SPACE_SETTINGS_EVENT, SpaceSettingsModal } from './SpaceSettingsModal'
@@ -128,13 +128,12 @@ function NewMissionForm({ space, spaceView, onStarted, onCancel }: {
   )
 }
 
-export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTerminal, currentRoot, mains, mainRoot, dashRoot, onSelectRepo, onSelectMain, onSelectMission, onSelectAgent, onReview }: {
+export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot, mains, mainRoot, dashRoot, onSelectRepo, onSelectMain, onSelectMission, }: {
   spaces: SpaceView[]
   currentRoot: string | null
   appRun: AppRunView | null
   missions: MissionView[]
   selectedMission: string | null
-  selectedTerminal: string | null
   mains: Record<string, MainSessionView>
   mainRoot: string | null
   /** The repo whose dashboard is open in the main area. */
@@ -142,13 +141,8 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
   onSelectRepo: (root: string) => void
   onSelectMain: (root: string) => void
   onSelectMission: (id: string) => void
-  onSelectAgent: (terminalId: string) => void
-  onReview: (agent: string) => void
 }): React.JSX.Element {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  // Missions whose cards you closed. Clicking the open mission's row toggles it; selecting
-  // another mission opens that one.
-  const [closedMissions, setClosedMissions] = useState<Set<string>>(new Set())
   const [formFor, setFormFor] = useState<string | null>(null)
   const [settingsFor, setSettingsFor] = useState<string | null>(null)
   const [onboardFor, setOnboardFor] = useState<{ root: string; rerun: boolean } | null>(null)
@@ -258,7 +252,18 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
         </div>
       </div>
       {error && <div className="px-3 pb-2 text-[12px] text-destructive">{error}</div>}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+          if ((e.target as HTMLElement).closest('input,textarea,select')) return
+          const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[data-nav]"))
+          const i = items.indexOf(document.activeElement as HTMLElement)
+          if (i < 0) return
+          e.preventDefault()
+          items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+        }}
+      >
         {roots.length === 0 && (
           <div className="mx-1 mt-6 rounded-lg border border-dashed border-border-strong p-4 text-center text-[12px] leading-relaxed text-muted-foreground">
             Open a git repository to make it a space. Each space holds missions; each mission has a coordinator you talk to.
@@ -303,7 +308,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
                 <SpacePush root={root} refreshKey={ms.map((m) => m.mergedToMain?.commit ?? '').join()} />
                                 {space && space.enrolledAt !== null && <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><AutopilotSwitch root={root} /></span>}
                 {space && (
-                  <span className={cn('shrink-0 px-0.5 text-[10.5px] tabular-nums text-faint', live >= space.maxLive && 'font-medium text-needs')} title="Live agents in this space / most allowed" data-testid="live-count">
+                  <span className={cn('shrink-0 px-0.5 text-[10.5px] tabular-nums text-faint', live >= space.maxLive && 'font-medium text-needs')} title={`${live} live agents of ${space.maxLive} allowed in this space`} data-testid="live-count">
                     {live}/{space.maxLive}
                   </span>
                 )}
@@ -338,7 +343,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
                 // Each space has its own main session; its dot uses the agent palette ("off" reads as exited).
                 const main = mains[root]
                 const mainDot = main && main.status !== 'off' ? main.status : 'exited'
-                const mainSubtitle = !main || main.status === 'off' ? 'Not started' : main.activity || statusLabel[mainDot]
+                const mainSubtitle = !main || main.status === 'off' ? 'Click to start' : main.activity || statusLabel[mainDot]
                 const mainSelected = mainRoot === root
                 return (
                   <div className="ml-2.5 mt-0.5 border-l border-border/50 pl-1.5" data-testid="main-session-entry">
@@ -347,12 +352,13 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
                       onClick={() => onSelectMain(root)}
                       aria-current={mainSelected ? 'page' : undefined}
                       title={`Main session: oversees ${name}'s missions${main?.status === 'needs-you' ? ' (needs you)' : ''}`}
+                      data-nav
                       className={cn(
-                        'flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-                        mainSelected && 'bg-selected text-foreground hover:bg-selected'
+                        'flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25',
+                        mainSelected && 'bg-selected hover:bg-selected'
                       )}
                     >
-                      <Compass className="size-3.5 shrink-0" />
+                      <Compass className="size-4 shrink-0 text-primary" />
                       <span className="min-w-0 flex-1 truncate">Main session</span>
                       <span className="max-w-[45%] shrink truncate text-[11px] font-normal text-faint" data-testid="main-session-subtitle">{mainSubtitle}</span>
                       <StatusDot status={mainDot} />
@@ -360,64 +366,52 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
                   </div>
                 )
               })()}
+              {open && ms.length === 0 && space && (
+                <div className="ml-2.5 border-l border-border/50 py-1 pl-3 text-[11.5px] text-faint" data-testid="space-no-missions">No missions yet. Press + to start one.</div>
+              )}
               {open && ms.length > 0 && (
               <div className="ml-2.5 mt-0.5 space-y-px border-l border-border/50 pl-1.5">
               {ms.map((m) => {
                 const active = m.id === selectedMission
-                const expanded = active && !closedMissions.has(m.id)
                 const att = missionAttention(m)
+                const liveAgents = m.agents.filter((x) => x.status !== 'done' && x.status !== 'exited').length
                 return (
                   <div key={m.id} className="min-w-0" data-testid="mission" data-mission={m.name}>
                     <button
-                      onClick={() => {
-                        setClosedMissions((c) => {
-                          const n = new Set(c)
-                          if (active && !n.has(m.id)) n.add(m.id)
-                          else n.delete(m.id)
-                          return n
-                        })
-                        if (!active) onSelectMission(m.id)
-                      }}
-                      aria-expanded={expanded}
-                      title={(att.title ? att.title + '\n' : '') + (expanded ? 'Hide its agents' : 'Show its agents') + jumpHint(m.id)}
+                      onClick={() => onSelectMission(m.id)}
+                      aria-current={active ? 'page' : undefined}
+                      title={m.name + (att.title ? '\n' + att.title : '') + jumpHint(m.id)}
+                      data-nav
                       className={cn(
-                        'group/m flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                        'group/m flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25',
                         active && 'bg-selected text-foreground hover:bg-selected'
                       )}
                     >
-                      {expanded ? <ChevronDown className="size-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3 shrink-0 text-muted-foreground" />}
-                      <span className={cn('min-w-0 truncate', m.state === 'stopped' && 'text-faint line-through')}>{m.name}</span>
+                      <span className="flex w-3.5 shrink-0 items-center justify-center">
+                        {att.tier === 'error' || att.tier === 'needs' ? (
+                          <span className={cn('size-2 rounded-full', tierBg[att.tier], tierGlow[att.tier])} />
+                        ) : missionReady(m) ? (
+                          <CircleCheck className="size-3.5 text-done" aria-label="Ready to integrate" data-testid="mission-ready"><title>Ready to integrate</title></CircleCheck>
+                        ) : att.tier === 'ready' || att.tier === 'working' ? (
+                          <span className={cn('size-1.5 rounded-full', tierBg[att.tier], att.tier === 'working' && 'animate-orc-pulse')} />
+                        ) : (
+                          <span className="size-1 rounded-full bg-faint/60" />
+                        )}
+                      </span>
+                      <span className={cn('min-w-0 flex-1 truncate', m.state === 'stopped' && 'text-faint line-through')}>{m.name}</span>
                       {integratedState(m) && <IntegratedBadge state={integratedState(m)!} />}
                       {appRun?.missionId === m.id && appRun.status === 'running' && (
                         <MonitorPlay className="size-3 shrink-0 text-working" aria-label="Its app is running" data-testid="app-running-marker" />
                       )}
-                      <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                        <span className="flex min-w-3.5 shrink-0 items-center justify-center">
-                        {att.tier === 'error' || att.tier === 'needs' ? (
-                          <span className={cn('rounded-full px-1.5 text-[11px] font-semibold leading-[18px] tabular-nums text-background', tierBg[att.tier], tierGlow[att.tier])} title={att.title} data-testid="attention-pill" data-tier={att.tier}>{att.tier === 'error' ? att.errors : att.needs}</span>
-                        ) : missionReady(m) ? (
-                          <CircleCheck className="size-3.5 text-done" aria-label="Ready to integrate" data-testid="mission-ready"><title>Ready to integrate</title></CircleCheck>
-                        ) : att.tier === 'ready' || att.tier === 'working' ? (
-                          <span title={att.tier === 'ready' ? att.title : 'working'} className="flex items-center"><span className={cn('size-1.5 rounded-full', tierBg[att.tier], att.tier === 'working' && 'animate-orc-pulse')} /></span>
-                        ) : null}
-                        </span>
-                        {m.tokens > 0 && <span className="hidden text-[10.5px] font-normal tabular-nums text-faint group-hover/m:inline">{formatTokens(m.tokens)}</span>}
-                      </span>
+                      {(att.tier === 'error' || att.tier === 'needs') && (
+                        <span className={cn('shrink-0 rounded-full px-1.5 text-[11px] font-semibold leading-[18px] tabular-nums text-background', tierBg[att.tier], tierGlow[att.tier])} title={att.title} data-testid="attention-pill" data-tier={att.tier}>{att.tier === 'error' ? att.errors : att.needs}</span>
+                      )}
+                      {m.state === 'running' && liveAgents > 0 && att.tier !== 'error' && att.tier !== 'needs' && (
+                        <span className="shrink-0 text-[10.5px] tabular-nums text-faint" title={`${liveAgents} live agent${liveAgents === 1 ? '' : 's'}`}>{liveAgents}</span>
+                      )}
                     </button>
-                    {!expanded && att.question && (att.tier === 'needs') && (
-                      <div className="truncate pb-0.5 pl-6 pr-1.5 text-[11px] font-normal text-needs/90" title={att.question} data-testid="mission-question">{att.question}</div>
-                    )}
-                    {expanded && (
-                      <div className="mt-0.5 space-y-px pb-1.5">
-                        <AnimatePresence initial={false}>
-                          {shownAgents(m).map((a) => (
-                            <AgentCard key={a.terminalId} a={a} selected={a.terminalId === selectedTerminal} onSelect={() => onSelectAgent(a.terminalId)} onReview={() => onReview(a.name)}
-                              onStop={m.state === 'running' && a.role === 'worker' && a.status !== 'exited' ? () => window.orc.stopWorker(m.id, a.name) : undefined}
-                              onDismiss={a.role === 'worker' && a.status === 'exited' && a.merge !== 'review' ? () => void window.orc.dismissAgent(m.id, a.name) : undefined}
-                            />
-                          ))}
-                        </AnimatePresence>
-                      </div>
+                    {att.question && att.tier === 'needs' && (
+                      <div className="truncate pb-0.5 pl-6 pr-1.5 text-[11px] text-needs/90" title={att.question} data-testid="mission-question">{att.question}</div>
                     )}
                   </div>
                 )
