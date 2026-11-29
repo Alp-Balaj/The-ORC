@@ -117,9 +117,17 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
         {far
           ? <StatusGlyph status={a.status} crashed={a.exitKind === 'crashed'} className="size-3" />
           : <StatusDot status={a.status} crashed={a.exitKind === 'crashed'} />}
-        <span className={cn('min-w-0 flex-1 truncate font-medium', far ? 'text-[15px]' : 'text-[11.5px]')}>{a.name}</span>
-        {!far && a.status === 'waiting' && <span className="text-[10.5px] font-medium text-waiting">waiting</span>}
-        {!far && a.tokens > 0 && <span className="text-[10.5px] tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
+        {far ? (
+          <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{a.name}</span>
+        ) : (
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-[11.5px] font-medium leading-tight">{a.name}</span>
+            <span className="flex items-center gap-1.5 text-[10.5px] leading-tight">
+              <span className={cn('truncate', a.exitKind === 'crashed' ? 'text-destructive' : labelColor[a.status])}>{state}</span>
+              {a.tokens > 0 && <span className="tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
+            </span>
+          </span>
+        )}
         {card}
       </div>
     )
