@@ -1,6 +1,6 @@
 import { openLoopSetup } from './LoopSetupDialog'
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Circle, CircleCheck, CirclePause, GripVertical, ListOrdered, LoaderCircle, Pause, Play, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Circle, CircleCheck, CirclePause, GripVertical, ListOrdered, LoaderCircle, Pause, Play, Trash2 } from 'lucide-react'
 import type { PermissionMode, PlanUsageView, QueueItem, QueueView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
@@ -225,9 +225,6 @@ export function QueuePanel({ root, queue, onSelectMission }: {
                 }}
                 data-testid="queue-title"
               />
-              <Button type="button" size="icon-sm" variant="ghost" className={cn('size-7 shrink-0', showDetails && 'text-foreground')} title="Add details" aria-label="Add details" aria-pressed={showDetails} onClick={() => setShowDetails(!showDetails)}>
-                <Plus />
-              </Button>
               <Button type="submit" size="sm" className="h-7 shrink-0 px-2.5" data-testid="queue-add">
                 Add
               </Button>
@@ -252,11 +249,17 @@ export function QueuePanel({ root, queue, onSelectMission }: {
                 data-testid="queue-details"
               />
             )}
-            {!running && pending > 0 && (
-              <NativeSelect className="h-7 px-1.5 text-[11px] text-muted-foreground" value={permissionMode} onChange={(e) => setMode(e.target.value as PermissionMode)} title="Permission mode for the missions the queue starts" data-testid="queue-mode">
-                {modeOptions.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-              </NativeSelect>
-            )}
+            <div className="flex items-center gap-1.5">
+              {!running && pending > 0 && (
+                <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="shrink-0">Mode</span>
+                  <NativeSelect className="h-6 min-w-0 flex-1 px-1.5 text-[11px] text-muted-foreground" value={permissionMode} onChange={(e) => setMode(e.target.value as PermissionMode)} title="Permission mode for the missions the queue starts" data-testid="queue-mode">
+                    {modeOptions.map((m) => <option key={m.value} value={m.value}>{m.short}</option>)}
+                  </NativeSelect>
+                </label>
+              )}
+              <button type="button" className="ml-auto shrink-0 cursor-pointer rounded text-[11px] text-muted-foreground hover:text-foreground" aria-pressed={showDetails} onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Hide details' : 'Add details'}</button>
+            </div>
           </form>
         </div>
       )}
