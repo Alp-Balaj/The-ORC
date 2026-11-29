@@ -189,8 +189,34 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
   )
 }
 
-/** Keeps the start and the end of a name, so the part that tells siblings apart survives. */
+/** Shortens a name to `max` characters by keeping its first and last dash-separated words that
+ *  fit, so both ends read as words ("refactor…layout"). A single long word, or a first and last
+ *  word that cannot both fit, is cut by characters instead. */
 function middle(s: string, max: number): string {
+  if (s.length <= max) return s
+  const words = s.split('-')
+  const budget = max - 1 // one character for the ellipsis
+  if (words.length < 2 || words[0].length + words[words.length - 1].length > budget) return cutMiddle(s, max)
+  let lo = 0 // head = words[0..lo]
+  let hi = words.length - 1 // tail = words[hi..]
+  let head = words[0]
+  let tail = words[hi]
+  for (let grew = true; grew; ) {
+    grew = false
+    if (lo + 1 < hi) {
+      const h = words.slice(0, lo + 2).join('-')
+      if (h.length + tail.length <= budget) { lo++; head = h; grew = true }
+    }
+    if (hi - 1 > lo) {
+      const t = words.slice(hi - 1).join('-')
+      if (head.length + t.length <= budget) { hi--; tail = t; grew = true }
+    }
+  }
+  return `${head}…${tail}`
+}
+
+/** Character cut: keeps the start and the end of a name. */
+function cutMiddle(s: string, max: number): string {
   if (s.length <= max) return s
   const keep = max - 1
   const tail = Math.ceil(keep * 0.6)
@@ -200,13 +226,15 @@ function middle(s: string, max: number): string {
 const progressTitle = (p: Progress): string =>
   [`${p.done} of ${p.total} ${p.noun} done`, p.active && `${p.active} active`, p.needs && `${p.needs} need you`, p.crashed && `${p.crashed} crashed`, p.unstarted && `${p.unstarted} not started`].filter(Boolean).join(' · ')
 
-/** Thin bar along the bottom of a card: one slice per child, to scale with the counter. The track shows what has not started. */
+/** Thin bar along the bottom of a card, scaled to the whole count: each slice is its share of
+ *  `total`, so the done slice is done/total and the rest of the track stays empty. Work still
+ *  going is not a fill (at 0 done the bar is only track), so only finished, needs-you and
+ *  crashed children are drawn. */
 function ProgressBar({ p }: { p: Progress }): React.JSX.Element {
   const seg = (n: number, c: string): React.ReactNode => (n > 0 ? <span className={cn('h-full', c)} style={{ width: `${(n / p.total) * 100}%` }} /> : null)
   return (
     <div role="img" aria-label={progressTitle(p)} className="absolute inset-x-3 bottom-[3px] flex h-[3px] overflow-hidden rounded-full bg-border">
       {seg(p.done, 'bg-done')}
-      {seg(p.active, 'bg-working/60')}
       {seg(p.needs, 'bg-needs')}
       {seg(p.crashed, 'bg-destructive')}
     </div>
@@ -287,29 +315,36 @@ function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: Edge
 }
 const edgeTypes = { elbow: ElbowEdge, step: StepEdge }
 const FitPad = 12
-const FitMinZoom = 0.6
+/** Lowest zoom the fit goes to, so a wide tree lands whole in the pane (ReactFlow's own floor is 0.3). */
+const FitMinZoom = 0.3
+/** Room kept clear at the bottom of the pane for the overlays (zoom pill, and the legend above it). */
+const FitBottomLegend = 96
+const FitBottomZoom = 64
 
-/** The fit used by AutoFit and the Fit button: the whole tree in view, never below FitMinZoom. */
-function useFit(): () => void {
+/** The fit used by AutoFit and the Fit button: the whole tree in view, between the pane's edges
+ *  and the overlays at the bottom (`bottom` px), never below FitMinZoom. */
+function useFit(bottom: number): () => void {
   const { setViewport, getNodesBounds, getNodes } = useReactFlow()
   const store = useStoreApi()
   return useCallback((): void => {
     const { width: W, height: H } = store.getState()
     const b = getNodesBounds(getNodes())
     if (!W || !H || !b.width) return
-    const zoom = Math.max(FitMinZoom, Math.min(1, (W - 2 * FitPad) / b.width, (H - 2 * FitPad) / b.height))
+    const availW = W - 2 * FitPad
+    const availH = H - FitPad - bottom
+    const zoom = Math.max(FitMinZoom, Math.min(1, availW / b.width, availH / b.height))
     const x = (W - b.width * zoom) / 2 - b.x * zoom
-    const y = b.height * zoom + 2 * FitPad > H ? FitPad - b.y * zoom : (H - b.height * zoom) / 2 - b.y * zoom
+    const y = b.height * zoom > availH ? FitPad - b.y * zoom : FitPad + (availH - b.height * zoom) / 2 - b.y * zoom
     void setViewport({ x, y, zoom }, { duration: 200 })
-  }, [setViewport, getNodesBounds, getNodes, store])
+  }, [setViewport, getNodesBounds, getNodes, store, bottom])
 }
 
 /** Refits the view whenever the set of nodes changes, so a new worker is never off-screen,
  *  and 150ms after the panel stops changing size (not on every pixel of a drag).
  *  Never zooms below FitMinZoom: a tree taller than the panel is aligned to its top and
  *  scrolls instead. */
-function AutoFit({ shape }: { shape: string }): null {
-  const fit = useFit()
+function AutoFit({ shape, bottom }: { shape: string; bottom: number }): null {
+  const fit = useFit(bottom)
   const width = useStore((s) => s.width)
   const height = useStore((s) => s.height)
   useEffect(() => {
@@ -436,9 +471,9 @@ function EdgeLegend(): React.JSX.Element {
   )
 }
 
-function ZoomControls({ legend }: { legend: boolean }): React.JSX.Element {
+function ZoomControls({ legend, bottom }: { legend: boolean; bottom: number }): React.JSX.Element {
   const { zoomIn, zoomOut } = useReactFlow()
-  const fit = useFit()
+  const fit = useFit(bottom)
   const zoom = useStore((s) => s.transform[2])
   const minZoom = useStore((s) => s.minZoom)
   const maxZoom = useStore((s) => s.maxZoom)
@@ -536,6 +571,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     setTip({ x, y, ...d })
   }
   const starting = agents.length === 1 && agents[0].role === 'coordinator' && agents[0].status === 'starting'
+  const bottom = showMessages ? FitBottomLegend : FitBottomZoom
 
   const { nodes, edges, shape } = useMemo(() => {
     const byName = new Map(agents.map((a) => [a.name, a]))
@@ -840,7 +876,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
     )}
     <div ref={treeRef} role="tree" aria-label="Mission tree" onKeyDown={onTreeKeyDown} onFocus={onTreeFocus} className="relative h-full">
     <ReactFlowProvider>
-    <AutoFit shape={shape} />
+    <AutoFit shape={shape} bottom={bottom} />
     <JumpTo focus={focus} />
     <ReactFlow
       nodes={rfNodes}
@@ -874,7 +910,7 @@ function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMess
       colorMode="dark"
     >
       <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--color-border)" />
-      <ZoomControls legend={showMessages} />
+      <ZoomControls legend={showMessages} bottom={bottom} />
       <TreeMiniMap />
     </ReactFlow>
     </ReactFlowProvider>
