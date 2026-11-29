@@ -7,6 +7,7 @@ const badgeVariants = cva('inline-flex h-4.5 items-center gap-1 rounded-[5px] px
       default: 'bg-secondary text-secondary-foreground',
       outline: 'border border-border-strong text-muted-foreground',
       working: 'bg-working/12 text-working ring-1 ring-inset ring-working/20',
+      waiting: 'bg-waiting/12 text-waiting ring-1 ring-inset ring-waiting/25',
       idle: 'bg-muted text-muted-foreground ring-1 ring-inset ring-border',
       starting: 'bg-muted text-muted-foreground ring-1 ring-inset ring-border',
       'needs-you': 'bg-needs/15 text-needs ring-1 ring-inset ring-needs/35 font-semibold',

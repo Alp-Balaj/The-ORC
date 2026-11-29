@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowRight, Bot, CheckCheck, CircleHelp, GitCommitHorizontal, GitFork, GitMerge, GitPullRequestArrow, Inbox, Keyboard, ListChecks, OctagonX, Send, ShieldCheck, Swords, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Bot, CheckCheck, CircleHelp, GitCommitHorizontal, GitFork, GitMerge, GitPullRequestArrow, Inbox, Keyboard, ListChecks, OctagonX, Hourglass, Send, ShieldCheck, Swords, TriangleAlert } from 'lucide-react'
 import type { FeedEntry } from '../../../shared/types'
 import { cn } from '../lib/utils'
 
@@ -13,6 +13,7 @@ const icon = (f: FeedEntry): React.JSX.Element => {
     case 'done': return <CheckCheck className={cn(c, 'text-done')} />
     case 'question': return <CircleHelp className={cn(c, 'text-needs')} />
     case 'steer': return <Keyboard className={cn(c, 'text-foreground')} />
+    case 'waiting': return <Hourglass className={cn(c, 'text-waiting')} />
     case 'stopped': return <OctagonX className={cn(c, 'text-destructive')} />
     case 'split': return <ListChecks className={cn(c, f.status === 'failed' ? 'text-destructive' : 'text-needs')} />
     case 'commit': return <GitCommitHorizontal className={cn(c, 'text-muted-foreground')} />
@@ -40,7 +41,8 @@ const verb: Record<FeedEntry['kind'], string> = {
   gate: 'gate',
   verifier: 'verifier',
   main: 'ORC branch',
-  orc: 'the ORC'
+  orc: 'the ORC',
+  waiting: 'waiting'
 }
 
 type Tone = 'attention' | 'amber' | 'routine' | 'milestone'
@@ -57,6 +59,7 @@ const tone = (f: FeedEntry): Tone => {
     case 'orc':
     case 'split': return f.status === 'failed' ? 'attention' : 'milestone'
     case 'message': return f.status === 'failed' ? 'attention' : 'routine'
+    case 'waiting': return 'milestone'
     case 'delivered':
     case 'commit':
     case 'steer':
@@ -106,6 +109,7 @@ function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
           'rounded-md px-1.5 pb-1 transition-colors hover:bg-accent',
           grouped ? 'pt-0' : 'pt-1',
           t === 'attention' && 'my-0.5 rounded-l-sm border-l-2 border-destructive bg-destructive/5 pt-1 hover:bg-destructive/10',
+          f.kind === 'waiting' && 'my-0.5 rounded-l-sm border-l-2 border-waiting bg-waiting/10 pt-1 hover:bg-waiting/15',
           t === 'amber' && 'my-0.5 rounded-l-sm border-l-2 border-needs bg-needs/10 pt-1 hover:bg-needs/15'
         )}
       >
@@ -132,7 +136,8 @@ function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
               'ml-5',
               routine ? 'line-clamp-1 text-[11px] text-faint' : 'line-clamp-2 text-[11.5px] text-muted-foreground',
               t === 'attention' && 'text-destructive/90',
-              t === 'amber' && 'text-needs'
+              t === 'amber' && 'text-needs',
+              f.kind === 'waiting' && 'text-waiting'
             )}
             title={f.text}
           >

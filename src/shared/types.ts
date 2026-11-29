@@ -1,8 +1,16 @@
 export type AgentRole = 'coordinator' | 'worker'
 
-/** working: mid-turn · idle: turn finished · needs-you: waiting on a permission
- *  prompt or a question · done: reported done · exited: process ended. */
-export type AgentStatus = 'starting' | 'working' | 'idle' | 'needs-you' | 'done' | 'exited'
+/** working: mid-turn · waiting: its own turn ended but background subagents/tasks still run (never
+ *  counts as done) · idle: turn finished · needs-you: waiting on a permission prompt or a question ·
+ *  done: reported done · exited: process ended. */
+export type AgentStatus = 'starting' | 'working' | 'waiting' | 'idle' | 'needs-you' | 'done' | 'exited'
+
+/** The status a lead settles in when its turn has ended: waiting while background subagents run,
+ *  else done (reported, not in conflict) or idle. The one derivation main and views share. */
+export function settledStatus(a: { subagents: number; doneSummary: string | null; merge: string | null }): 'waiting' | 'done' | 'idle' {
+  if (a.subagents > 0) return 'waiting'
+  return a.doneSummary && a.merge !== 'conflict' ? 'done' : 'idle'
+}
 
 export interface AgentView {
   name: string
@@ -51,7 +59,7 @@ export interface AgentView {
 export interface FeedEntry {
   id: number
   at: number
-  kind: 'spawn' | 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc'
+  kind: 'spawn' | 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc' | 'waiting'
   /** Agent names within the mission (or "you"). */
   from: string
   to: string | null

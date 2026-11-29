@@ -25,7 +25,7 @@ export function agentTier(a: AgentView): Tier | null {
   if (isError(a)) return 'error'
   if (a.status === 'needs-you') return 'needs'
   if (a.merge === 'review') return 'ready'
-  if (a.status === 'working' || a.status === 'starting') return 'working'
+  if (a.status === 'working' || a.status === 'waiting' || a.status === 'starting') return 'working'
   if (a.status === 'done' || a.status === 'exited') return 'done'
   return null
 }
