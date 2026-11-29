@@ -216,7 +216,7 @@ export function App(): React.JSX.Element {
   // The main session's graph: it at the top, every mission's coordinator under it (live: missions push).
   const mainGraph = useMemo<AgentView[]>(() => {
     const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'merge' | 'conflictFiles' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, merge: null, conflictFiles: [], branch: null, cwd: '' }
-    const root: AgentView = { ...blank, name: 'main', sessionName: main?.sessionName ?? 'orc-main', role: 'coordinator', parent: null, status: !main || main.status === 'off' ? 'exited' : main.status, activity: main?.activity ?? '', sessionId: '', terminalId: mainTid, startedAt: 0 }
+    const root: AgentView = { ...blank, name: 'main', sessionName: main?.sessionName ?? 'orc-main', role: 'coordinator', parent: null, status: !main || main.status === 'off' ? 'exited' : main.status, inTurn: false, activity: main?.activity ?? '', sessionId: '', terminalId: mainTid, startedAt: 0 }
     const coords = missions.filter((m) => m.repoPath === mainRoot).flatMap((m) => m.agents.filter((a) => a.role === 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: 'main' })))
     return [root, ...coords]
   }, [missions, main, mainRoot, mainTid])

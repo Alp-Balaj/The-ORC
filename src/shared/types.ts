@@ -11,6 +11,8 @@ export interface AgentView {
   parent: string | null
   task: string
   status: AgentStatus
+  /** In a turn right now (a 'done' lead can still be working after report_done). */
+  inTurn: boolean
   activity: string
   /** 'you' for the human, otherwise the sending session's name ('coordinator' in old saved state). */
   lastInstructionBy: string | null

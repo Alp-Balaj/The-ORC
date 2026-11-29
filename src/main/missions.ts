@@ -1055,6 +1055,11 @@ export class Missions implements ControlHandlers {
           const back = agent.doneSummary && agent.merge !== 'conflict' ? 'done' : 'idle'
           this.update(callerTerminal, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
         }
+        // A worker that kept working after report_done: commit and merge what it did since.
+        if (agent.role === 'worker' && agent.doneSummary && (agent.merge === 'merged' || agent.merge === 'nothing') && !agent.mergerFor) {
+          const summary = agent.doneSummary
+          this.gitWork = this.gitWork.then(() => this.afterDone(mission, agent, summary)).catch((err) => this.orcNote(mission, `git error after ${agent.name}'s follow-up work: ${String(err)}`))
+        }
         // Notes queued while it was busy would otherwise wait for a hook that never comes.
         if (agent.notes.length) setTimeout(() => this.flushNotes(agent), 800)
         break
@@ -1823,6 +1828,7 @@ function agentView(a: Agent): AgentView {
     parent: a.parent,
     task: a.task,
     status: a.status,
+    inTurn: a.inTurn,
     activity: a.activity,
     lastInstructionBy: a.lastInstructionBy,
     lastInstructionAt: a.lastInstructionAt,
