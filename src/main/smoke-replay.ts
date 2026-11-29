@@ -160,7 +160,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('after a burst of updates every tree node is visible and inside the panel', visible.vis === 4 && visible.inside === 4, JSON.stringify(visible))
   check('two spaces listed', (await count('[data-testid=space]')) === 2, String(await count('[data-testid=space]')))
   check('three missions listed', (await count('[data-testid=mission]')) === 3)
-  check('mission 1 shows four cards', (await count('[data-testid=agent-card]')) === 4)
+  check('the sidebar has no lead/agent rows, only main session, missions and Up next', (await count('[data-testid=agent-card]')) === 0 && (await count('[data-testid=main-session-entry]')) === 2 && (await count('[data-testid=queue]')) === 2)
   // Finished workers a lead folds into its "+N done" chip count too.
   const folded = await js<number>(`[...document.querySelectorAll('[data-testid=tree-chip]')].reduce((s, e) => s + (/^\\+(\\d+)/.exec(e.textContent.trim())?.[1] | 0), 0)`)
   check('mission 1 tree has four nodes (shown + folded)', (await count('[data-testid=tree-node]')) + folded === 4)
@@ -168,10 +168,10 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(500)
   const collapsedCards = await count('[data-testid=agent-card]')
   const headerStill = await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)
-  check('clicking the open mission closes its cards, and it stays selected', collapsedCards === 0 && headerStill.includes(view(m1).name), `${collapsedCards} ${headerStill}`)
+  check('clicking the open mission keeps it selected (no cards to collapse)', collapsedCards === 0 && headerStill.includes(view(m1).name), `${collapsedCards} ${headerStill}`)
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
-  check('…and clicking it again opens them', (await count('[data-testid=agent-card]')) === 4)
+  check('…and clicking it again keeps it selected', (await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)).includes(view(m1).name))
   const statusOf = (agent: string): Promise<string> =>
     js<string>(`document.querySelector('[data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')?.dataset.status ?? ''`)
   const want: Record<string, string> = { coordinator: 'needs-you', navbar: 'working', 'post-api': 'needs-you', tests: 'done' }
@@ -215,10 +215,6 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('the settings menu shows mission tokens', /Tokens\s*\d+(\.\d)?k/.test(tokensText), tokensText.slice(0, 160))
   await js(`document.querySelector('[data-testid=header-settings]')?.click()`)
   await sleep(300)
-  const cardTokens = await js<string>(`document.querySelector('[data-testid=agent-card][data-agent=navbar]')?.textContent ?? ''`)
-  check('cards show tokens', /k tok/.test(cardTokens), cardTokens)
-  const navbarLast = await js<string>(`document.querySelector('[data-testid=agent-card][data-agent=navbar] [data-testid=last-instruction]')?.textContent ?? ''`)
-  check('steered worker says "last instruction: you"', navbarLast.includes('you'), navbarLast)
 
   // Click a tree node: the terminal switches.
   await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
@@ -353,20 +349,14 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('Stop app ends it', (await appState())?.status === 'exited')
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
 
-  // Stop one worker from its card: a confirmation first, then only that worker ends.
+  // Stop one worker (no card UI any more: through IPC): only that worker ends and leaves the tree.
   await openMission(m1)
   await sleep(600)
-  await js(`document.querySelector('[data-testid=agent-card][data-agent=navbar] [data-testid=stop-worker]')?.click()`)
-  await sleep(400)
-  const confirmText = await js<string>(`document.querySelector('[data-testid=agent-card][data-agent=navbar] [data-testid=stop-worker-confirm]')?.textContent ?? ''`)
-  check('the card asks before stopping a worker, and says what happens to its work', /Stop navbar\?/.test(confirmText) && /won't be committed or merged/.test(confirmText), confirmText)
-  check('…nothing is stopped yet', view(m1).agents.find((a) => a.name === 'navbar')!.status !== 'exited')
-  await shot('replay-stop-worker-confirm')
-  await js(`document.querySelector('[data-testid=agent-card][data-agent=navbar] [data-testid=stop-worker-yes]')?.click()`)
-  await sleep(800)
+  await js(`window.orc.stopWorker(${JSON.stringify(m1)}, 'navbar')`)
+  await sleep(1000)
   const navbar = view(m1).agents.find((a) => a.name === 'navbar')!
   check('Stop worker ends only that worker', navbar.status === 'exited' && navbar.shutDown === true && view(m1).state === 'running', `${navbar.status} ${view(m1).state}`)
-  check('…and its card and tree node are removed', (await count('[data-testid=agent-card][data-agent=navbar]')) === 0 && (await count('[data-testid=tree-node][data-agent=navbar]')) === 0)
+  check('…and its tree node is removed', (await count('[data-testid=tree-node][data-agent=navbar]')) === 0)
 
   // A failed action that nothing awaits still surfaces (the banner), and the UI survives it.
   await js(`void window.orc.addSpace('/tmp')`)
@@ -394,15 +384,15 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await shot('replay-duplicate-name')
 
   // A stopped mission keeps the workers Stop ended; the X on an exited card removes one.
-  await js(`document.querySelector('[data-testid=new-mission-form] button[type=button]')?.click()`)
+  await js(`[...document.querySelectorAll('[data-testid=new-mission-form] button')].find((b) => /Cancel/.test(b.textContent))?.click()`)
   await openMission(m1)
   await sleep(400)
   await js(`document.querySelector('[data-testid=stop-mission]')?.click()`)
   await sleep(1000)
-  check('a stopped mission still shows its exited workers, with an X', (await count('[data-testid=agent-card][data-agent=post-api] [data-testid=dismiss-agent]')) === 1)
-  await js(`document.querySelector('[data-testid=agent-card][data-agent=post-api] [data-testid=dismiss-agent]')?.click()`)
+  check('a stopped mission still shows its exited workers in the tree', (await count('[data-testid=tree-node][data-agent=post-api]')) === 1)
+  await js(`window.orc.dismissAgent(${JSON.stringify(m1)}, 'post-api')`)
   await sleep(800)
-  check('the X removes the exited worker', (await count('[data-testid=agent-card][data-agent=post-api]')) === 0 && view(m1).agents.find((a) => a.name === 'post-api')!.dismissed === true)
+  check('dismissing removes the exited worker', (await count('[data-testid=tree-node][data-agent=post-api]')) === 0 && view(m1).agents.find((a) => a.name === 'post-api')!.dismissed === true)
   await shot('replay-dismissed')
 
   // Repo coordinators (Main selected): each mission's workers nest under its coordinator. Mission 1 is
@@ -427,6 +417,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // app-polish final check: states nobody could screenshot before.
   const esc = (): Promise<void> => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`)
   const click = (sel: string): Promise<void> => js(`document.querySelector(${JSON.stringify(sel)})?.click()`)
+  await js(`[...document.querySelectorAll('[data-testid=new-mission-form] button')].find((b) => /Cancel/.test(b.textContent))?.click()`)
+  await sleep(300)
   await openMission(m2)
   await sleep(500)
   await click('[data-testid=header-settings]')
