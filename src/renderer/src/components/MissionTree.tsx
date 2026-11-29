@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant, BaseEdge, Handle, MiniMap, Panel, Position, PanOnScrollMode, useNodesState, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Check, Circle, CircleDashed, Crown, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, ChevronRight, Circle, CircleDashed, Crown, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
 import { layoutStacked, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
@@ -9,7 +9,10 @@ import { StatusDot, statusLabel } from './AgentCard'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
 /** `tab`: this node is the one stop in the tree that Tab reaches (roving tabindex). `level`: 1 coordinator, 2 lead, 3+ workers. `kids`: children shown under it. */
-type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; row: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; progress: Progress | null; reveal: boolean; tab: boolean; level: number; kids: number }
+/** `collapse`: only when the tree is given `collapse` (the Repo coordinators tree), for each top-level node: its fold state and how many workers sit under it. */
+type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; row: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; progress: Progress | null; reveal: boolean; tab: boolean; level: number; kids: number; collapse: { collapsed: boolean; hidden: number; toggle: () => void } | null }
+/** Opt-in fold for a tree whose top-level nodes are coordinators: names of the folded ones, and the toggle. */
+export interface TreeCollapse { collapsed: Set<string>; onToggle: (name: string) => void }
 type ChipNodeData = { kind: 'chip'; lead: string; count: number; crashed: number; expanded: boolean; dim: boolean; hit: boolean; tab: boolean; level: number }
 /** A lead's workers by outcome: finished OK, crashed, waiting on the owner, still going. */
 type Progress = { total: number; done: number; crashed: number; needs: number; active: number }
@@ -83,7 +86,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
     'data-tree-id': a.name,
     'aria-level': data.level,
     'aria-selected': data.selected,
-    'aria-expanded': data.kids > 0 ? true : undefined,
+    'aria-expanded': data.collapse ? !data.collapse.collapsed : data.kids > 0 ? true : undefined,
     'aria-label': `${a.name}, ${roleWord}, ${state}${data.progress ? `, ${data.progress.done} of ${data.progress.total} done` : ''}`
   } as const
   const base = cn(
@@ -137,12 +140,26 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           : <StatusDot status={a.status} crashed={a.exitKind === 'crashed'} />}
         <span className={cn('truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{a.name}</span>
         {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn('ml-auto shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
+        {data.collapse && !far && (
+          <button
+            type="button"
+            className="nodrag shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`${data.collapse.collapsed ? 'Show' : 'Hide'} ${a.name} workers`}
+            title={data.collapse.collapsed ? 'Show workers' : 'Hide workers'}
+            onClick={(e) => { e.stopPropagation(); data.collapse?.toggle() }}
+          >
+            <ChevronRight className={cn('size-3 transition-transform', !data.collapse.collapsed && 'rotate-90')} />
+          </button>
+        )}
       </div>
       {!far && (
         <div className="mt-1 flex justify-between gap-2 pl-3.5 text-[10.5px] text-muted-foreground">
           <span className={cn('truncate', a.exitKind === 'crashed' ? 'text-destructive' : labelColor[a.status])}>{a.exitKind === 'crashed' ? 'crashed' : statusLabel[a.status]}</span>
-          {data.progress && <span className="shrink-0 tabular-nums" title={progressTitle(data.progress)}>{data.progress.done}/{data.progress.total}</span>}
-          {a.tokens > 0 && !data.progress && <span className="ml-auto tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
+          {data.collapse?.collapsed && data.collapse.hidden > 0
+            ? <span className="shrink-0 rounded-sm bg-muted px-1 tabular-nums text-muted-foreground" data-testid="workers-badge">{data.collapse.hidden} {data.collapse.hidden === 1 ? 'worker' : 'workers'}</span>
+            : data.progress && <span className="shrink-0 tabular-nums" title={progressTitle(data.progress)}>{data.progress.done}/{data.progress.total}</span>}
+          {data.collapse && data.kids === 0 && (!data.collapse.collapsed || data.collapse.hidden === 0) && <span className="ml-auto shrink-0 whitespace-nowrap text-faint" data-testid="no-workers">no workers yet</span>}
+          {a.tokens > 0 && !data.progress && !data.collapse && <span className="ml-auto tabular-nums text-faint">{formatTokens(a.tokens)}</span>}
         </div>
       )}
       {card}
@@ -400,13 +417,29 @@ function ZoomControls({ legend }: { legend: boolean }): React.JSX.Element {
  *  lead's workers in a column under it, finished workers folded into a "+N done" chip. With
  *  `showMessages`, the latest messages between agents are drawn as dashed edges (red when
  *  Claude Code said "not sent"). */
-function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
+function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMessages, collapse }: {
   agents: AgentView[]
   feed: FeedEntry[]
   selected: string | null
   onSelect: (terminalId: string) => void
   showMessages: boolean
+  collapse?: TreeCollapse
 }): React.JSX.Element {
+  // Agents under a folded node are left out of the graph; each folded node counts what it hides.
+  const { agents, hiddenUnder } = useMemo(() => {
+    const hiddenUnder = new Map<string, number>()
+    if (!collapse || collapse.collapsed.size === 0) return { agents: allAgents, hiddenUnder }
+    const byName = new Map(allAgents.map((a) => [a.name, a]))
+    const visible: AgentView[] = []
+    for (const a of allAgents) {
+      const up = new Set<string>()
+      for (let p = a.parent; p && byName.has(p) && !up.has(p); p = byName.get(p)!.parent) up.add(p)
+      const folds = [...up].filter((p) => collapse.collapsed.has(p))
+      if (folds.length === 0) visible.push(a)
+      for (const p of folds) hiddenUnder.set(p, (hiddenUnder.get(p) ?? 0) + 1)
+    }
+    return { agents: visible, hiddenUnder }
+  }, [allAgents, collapse])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [picked, setPicked] = useState<AgentStatus | null>(null)
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
@@ -525,7 +558,7 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
         id: a.name,
         type: 'agent',
         position: { x: p?.x ?? 0, y: p?.y ?? 0 },
-        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, row: (p?.depth ?? 0) >= 2, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, progress: progressOf.get(a.name) ?? null, reveal: revealed.has(a.name), tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, kids: childCount.get(a.name) ?? 0 },
+        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, row: (p?.depth ?? 0) >= 2, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, progress: progressOf.get(a.name) ?? null, reveal: revealed.has(a.name), tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, kids: childCount.get(a.name) ?? 0, collapse: collapse && (p?.depth ?? 0) === 1 ? { collapsed: collapse.collapsed.has(a.name), hidden: hiddenUnder.get(a.name) ?? 0, toggle: () => collapse.onToggle(a.name) } : null },
         // Fixed size: no node waits on a measurement to be shown.
         width: p?.w ?? stackSizes.cardW,
         height: p?.h ?? stackSizes.cardH,
@@ -595,7 +628,7 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
       }
     }
     return { nodes, edges, shape: nodes.map((n) => `${n.id}@${n.position.x},${n.position.y}`).join(',') }
-  }, [agents, feed, selected, showMessages, expanded, filter, active])
+  }, [agents, feed, selected, showMessages, expanded, filter, active, collapse, hiddenUnder])
 
   // Focus mode: hovered node wins, else the selected one (unless the pane was clicked).
   const selectedName = selected && dismissed !== selected ? agents.find((a) => a.terminalId === selected)?.name ?? null : null
