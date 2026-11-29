@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification } from 'electron'
 import { basename, join } from 'node:path'
+import { guardWindow, openExternal } from './open-external.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -373,6 +374,7 @@ function createWindow(): void {
       offscreen: !!smoke
     }
   })
+  guardWindow(win)
   const accentImg = currentAccentIcon()
   if (accentImg) win.setIcon(accentImg)
   win.on('focus', () => notifier.onFocus())
@@ -388,6 +390,7 @@ function createWindow(): void {
 
 /** Missions that restore() brought back at launch, for the "Resumed N missions" banner. */
 let resumedAtLaunch: { id: string; name: string }[] = []
+ipcMain.handle('app:open-external', (_e, url: string) => openExternal(url))
 ipcMain.handle('missions:list', () => missions.views())
 const knownRepo = (repoPath: string): boolean => spaces.list().some((s) => s.root === repoPath)
 ipcMain.handle('main:get', (_e, repoPath: string) => mainFor(repoPath).view())

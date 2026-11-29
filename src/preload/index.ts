@@ -101,6 +101,7 @@ const api = {
   planUsage: (): Promise<PlanUsageView | null> => ipcRenderer.invoke('usage:get'),
   onPlanUsage: (cb: (u: PlanUsageView | null) => void) => listen<[PlanUsageView | null]>('usage:changed', cb),
   replay: (id: string): Promise<string> => ipcRenderer.invoke('terminal:replay', id),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   copyText: (text: string): void => clipboard.writeText(text),
   /** The mission/agent on screen, so notifications skip what the owner is already looking at. */
   setSelection: (missionId: string | null, terminalId: string | null): void => ipcRenderer.send('ui:selection', missionId, terminalId),

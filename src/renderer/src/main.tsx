@@ -15,3 +15,11 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>
 )
+
+// Links in rendered text never navigate the app window: send them to the system browser.
+document.addEventListener('click', (e) => {
+  const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+  if (!a || a.getAttribute('href')?.startsWith('#')) return
+  e.preventDefault()
+  void window.orc.openExternal(a.href)
+})
