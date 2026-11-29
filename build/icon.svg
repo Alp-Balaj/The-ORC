@@ -1,6 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Orc glyph supplied by the owner (original 1000x1000 artwork, paths untouched); recolored and scaled to fit. See ICON-CREDITS.md -->
-  <g id="orc-icon" fill="#6fae3a" transform="translate(6 9) scale(0.5)">
+  <!-- Design: dark rounded tile (id=tile) + owner's orc glyph (id=orc-icon, the accent-tinted layer). See docs/history/app-icon-app-icon.md and ICON-CREDITS.md.
+       data-small = glyph transform used by make-icons.mjs for sizes <= 32px (bigger glyph, no detail loss). -->
+  <defs><linearGradient id="tile-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232b26"/><stop offset="1" stop-color="#0e1210"/></linearGradient></defs>
+  <rect id="tile" x="16" y="16" width="480" height="480" rx="108" fill="url(#tile-g)"/>
+  <g id="orc-icon" fill="#6fae3a" transform="translate(26 35) scale(0.46)" data-small="translate(-14 -5) scale(0.54)">
     <path id="crown" d="M 375 312 L 383 280 L 370 270 L 357 165 L 410 232 L 414 210 L 434 152 L 454 210 L 462 198 L 501 128 L 526 200 L 516 204 L 543 244 L 586 178 L 598 208 L 590 218 L 603 236 L 644 180 L 641 250 L 631 265 L 636 286 L 629 294 L 634 315 L 585 320 L 576 304 L 566 321 L 516 325 Z" />
     <g id="horns">
       <path id="left-horn" d="M 350 142 L 204 187 L 112 333 L 180 431 L 305 415 L 345 313 L 247 312 L 274 240 Z" />
