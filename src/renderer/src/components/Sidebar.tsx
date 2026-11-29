@@ -308,7 +308,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                                 {space && space.enrolledAt !== null && <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><AutopilotSwitch root={root} /></span>}
                 {space && (
                   <span className={cn('shrink-0 px-0.5 text-[10.5px] tabular-nums text-faint', live >= space.maxLive && 'font-medium text-needs')} title={`${live} live agents of ${space.maxLive} allowed in this space`} data-testid="live-count">
-                    {live}/{space.maxLive} live
+                    {live}/{space.maxLive}
                   </span>
                 )}
                 {space && space.enrolledAt === null && (
