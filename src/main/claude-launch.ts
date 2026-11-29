@@ -97,6 +97,8 @@ export interface LaunchSpec {
   allowTools?: string[]
   /** Appended to the git-write denials in permissions.deny. */
   denyTools?: string[]
+  /** The owner's repo (main) session: keeps slash commands (/remote-control). Others are leads/workers. */
+  role?: 'main'
   /** `--effort` level; default by role (see defaultEffort). */
   effort?: 'low' | 'medium' | 'high'
 }
@@ -213,8 +215,9 @@ export function claudeArgs(spec: LaunchSpec): string[] {
     '--permission-mode', spec.permissionMode,
     ...(spec.model ? ['--model', spec.model] : []),
     '--effort', spec.effort ?? defaultEffort(spec.sessionName),
-    // Skills/slash commands only matter to the coordinator (grill-me); others skip their listing.
-    ...(spec.sessionName.endsWith('/coordinator') ? [] : ['--disable-slash-commands']),
+    // Skills/slash commands matter to the coordinator (grill-me) and the owner's main session
+    // (/remote-control); leads and workers skip their listing.
+    ...(spec.role === 'main' || spec.sessionName.endsWith('/coordinator') ? [] : ['--disable-slash-commands']),
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', spec.systemPrompt,
     '--mcp-config', JSON.stringify(mcp)
