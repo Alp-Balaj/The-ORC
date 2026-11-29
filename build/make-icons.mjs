@@ -16,12 +16,13 @@ const rect = svg.match(/<rect id="tile"[^>]*>/)[0]
 const [RX, RY, RW, RR] = ['x', 'y', 'width', 'rx'].map((k) => +rect.match(new RegExp(` ${k}="([\\d.]+)"`))[1])
 const stops = [...svg.matchAll(/<stop offset="([\d.]+)" stop-color="(#[0-9a-f]{6})"/gi)].map((m) => [+m[1], hex(m[2])])
 const rawPaths = [...svg.slice(svg.indexOf(gTag)).matchAll(/<path\b[^>]*?\bd="([^"]+)"[^>]*>/g)].map((m) => ({
+  detail: /data-detail/.test(m[0]),
   evenodd: /fill-rule="evenodd"/.test(m[0]),
   polys: m[1].split(/(?=M)/).map((p) => (p.match(/-?[\d.]+/g) || []).map(Number)).filter((n) => n.length >= 6)
     .map((n) => { const pts = []; for (let i = 0; i < n.length; i += 2) pts.push([n[i], n[i + 1]]); return pts }),
 }))
-const mkPaths = ([TX, TY, SC]) => rawPaths.map((p) => ({ evenodd: p.evenodd, polys: p.polys.map((poly) => poly.map(([x, y]) => [x * SC + TX, y * SC + TY])) }))
-const PATHS = { big: mkPaths(T_BIG), small: mkPaths(T_SMALL) }
+const mkPaths = ([TX, TY, SC]) => rawPaths.map((p) => ({ detail: p.detail, evenodd: p.evenodd, polys: p.polys.map((poly) => poly.map(([x, y]) => [x * SC + TX, y * SC + TY])) }))
+const PATHS = { big: mkPaths(T_BIG), small: mkPaths(T_SMALL).filter((p) => !p.detail) }
 
 function inPoly(pts, x, y) {
   let wn = 0, cr = 0

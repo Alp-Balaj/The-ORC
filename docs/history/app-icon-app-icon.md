@@ -14,3 +14,10 @@ Icon is no longer one flat color. `make-icons.mjs` also writes `build/icon-glyph
 
 ## Regenerate
 `node build/make-icons.mjs` (no deps, ~30s). Outputs: `icon.png` (512), `icons/<n>x<n>.png` (16,24,32,48,64,128,256,512,1024), `icon.ico` (16-256), `icon.icns` (PNG-based, 16-1024), layer PNGs. Linux: `.desktop` uses `build/icon.png`; `icons/` follows the hicolor size set if an installer wants to copy them.
+
+## Revision 2: "The-ORC = orchestrator" + Warcraft-orc hint
+Owner glyph kept (crowned chief) and evolved inside the same single-color glyph layer (still the only accent-tinted part):
+- **Tusks**: two separate upward-curving tusk slivers flanking the jaw (`tusk-l/r`) = fantasy-orc cue (with the existing heavy slit brow, horns and braided beard).
+- **The team**: three diamond nodes in a row under the chief (`node-c/l/r`, `data-detail`) = leader over a team. Dropped at <=32px (small variant keeps tusks, larger glyph).
+- Glyph scale 0.44 / offset (36,14) to fit the taller composition. No Horde emblem, logo, characters or art-style tracing; only generic tusks/brow/horns.
+Regenerate unchanged: `node build/make-icons.mjs`.

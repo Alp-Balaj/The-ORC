@@ -3,7 +3,7 @@
        data-small = glyph transform used by make-icons.mjs for sizes <= 32px (bigger glyph, no detail loss). -->
   <defs><linearGradient id="tile-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232b26"/><stop offset="1" stop-color="#0e1210"/></linearGradient></defs>
   <rect id="tile" x="16" y="16" width="480" height="480" rx="108" fill="url(#tile-g)"/>
-  <g id="orc-icon" fill="#6fae3a" transform="translate(26 35) scale(0.46)" data-small="translate(-14 -5) scale(0.54)">
+  <g id="orc-icon" fill="#6fae3a" transform="translate(36 14) scale(0.44)" data-small="translate(-14 -5) scale(0.54)">
     <path id="crown" d="M 375 312 L 383 280 L 370 270 L 357 165 L 410 232 L 414 210 L 434 152 L 454 210 L 462 198 L 501 128 L 526 200 L 516 204 L 543 244 L 586 178 L 598 208 L 590 218 L 603 236 L 644 180 L 641 250 L 631 265 L 636 286 L 629 294 L 634 315 L 585 320 L 576 304 L 566 321 L 516 325 Z" />
     <g id="horns">
       <path id="left-horn" d="M 350 142 L 204 187 L 112 333 L 180 431 L 305 415 L 345 313 L 247 312 L 274 240 Z" />
@@ -16,5 +16,11 @@
       M 491 493 L 504 493 L 525 545 L 498 524 L 471 548 Z
     " />
     <path id="jaw" d="M 300 540 L 326 604 L 298 703 L 385 830 L 404 783 L 446 860 L 544 860 L 596 782 L 611 814 L 688 706 L 668 636 L 726 530 L 605 615 L 577 686 L 526 638 L 494 688 L 444 637 L 412 686 L 371 608 Z" />
+    <path id="tusk-l" d="M 262 722 L 232 650 L 226 552 L 276 618 L 284 700 Z" />
+    <path id="tusk-r" d="M 730 722 L 760 650 L 766 552 L 716 618 L 706 700 Z" />
+    <!-- the team: three nodes under the chief (dropped at <=32px) -->
+    <path id="node-c" data-detail="1" d="M 500 888 L 546 934 L 500 980 L 454 934 Z" />
+    <path id="node-l" data-detail="1" d="M 360 904 L 390 934 L 360 964 L 330 934 Z" />
+    <path id="node-r" data-detail="1" d="M 640 904 L 670 934 L 640 964 L 610 934 Z" />
   </g>
 </svg>
