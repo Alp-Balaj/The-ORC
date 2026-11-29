@@ -307,8 +307,8 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                 <SpacePush root={root} refreshKey={ms.map((m) => m.mergedToMain?.commit ?? '').join()} />
                                 {space && space.enrolledAt !== null && <span className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100"><AutopilotSwitch root={root} /></span>}
                 {space && (
-                  <span className={cn('shrink-0 px-0.5 text-[10.5px] tabular-nums text-faint', live >= space.maxLive && 'font-medium text-needs')} title="Live agents in this space / most allowed" data-testid="live-count">
-                    {live}/{space.maxLive}
+                  <span className={cn('shrink-0 px-0.5 text-[10.5px] tabular-nums text-faint', live >= space.maxLive && 'font-medium text-needs')} title={`${live} live agents of ${space.maxLive} allowed in this space`} data-testid="live-count">
+                    {live}/{space.maxLive} live
                   </span>
                 )}
                 {space && space.enrolledAt === null && (
@@ -342,7 +342,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                 // Each space has its own main session; its dot uses the agent palette ("off" reads as exited).
                 const main = mains[root]
                 const mainDot = main && main.status !== 'off' ? main.status : 'exited'
-                const mainSubtitle = !main || main.status === 'off' ? 'Not started' : main.activity || statusLabel[mainDot]
+                const mainSubtitle = !main || main.status === 'off' ? 'Click to start' : main.activity || statusLabel[mainDot]
                 const mainSelected = mainRoot === root
                 return (
                   <div className="ml-2.5 mt-0.5 border-l border-border/50 pl-1.5" data-testid="main-session-entry">

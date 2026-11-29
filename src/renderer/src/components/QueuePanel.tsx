@@ -210,12 +210,12 @@ export function QueuePanel({ root, queue, onSelectMission }: {
               add()
             }}
           >
-            <label htmlFor="queue-title" className="block text-[11px] font-medium text-muted-foreground">New task</label>
+            <label htmlFor="queue-title" className="sr-only">New task</label>
             <div className="flex gap-1">
               <Input
                 id="queue-title"
                 className="h-7 text-[12px]"
-                placeholder="e.g. Add a dark mode toggle to settings"
+                placeholder="Add a task (Enter)" title="Each task runs as its own mission, one after another"
                 value={title}
                 aria-invalid={titleError ? true : undefined}
                 aria-describedby="queue-title-help"
@@ -235,9 +235,7 @@ export function QueuePanel({ root, queue, onSelectMission }: {
             {titleError ? (
               <div className="text-[11px] text-destructive" role="alert">{titleError}</div>
             ) : (
-              <div id="queue-title-help" className="text-[11px] leading-snug text-faint">
-                Each task runs as its own mission, one after another. Press Enter to add.
-              </div>
+              <div id="queue-title-help" className="sr-only">Each task runs as its own mission, one after another. Press Enter to add.</div>
             )}
             {showDetails && (
               <textarea
