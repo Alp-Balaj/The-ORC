@@ -41,6 +41,8 @@ const HookEvents = [
   'PostToolUse',
   'Notification',
   'Stop',
+  'SubagentStart',
+  'SubagentStop',
   'SessionEnd'
 ]
 
@@ -306,6 +308,7 @@ export function workerPrompt(mission: string, sessionName: string, coordinator: 
     'SendMessage.',
     'If The ORC says your branch conflicts, resolve the conflict markers (yourself or via a subagent),',
     'then call report_done again.',
+    'If you get new work after reporting done (a follow-up message), you are reopened: do it and call report_done again when every subagent has returned.',
     'If you are blocked on a decision only a human can make, call `mcp__orc__ask_human` and end your turn.',
     'The human may type to you directly; their instructions win over the coordinator.'
   ].join(' ')
