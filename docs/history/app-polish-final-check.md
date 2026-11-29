@@ -8,3 +8,10 @@ Not reachable: first-run onboarding for an unenrolled space (sandbox is enrolled
 Fixed: "Up next" wrapped to two lines in the sidebar queue row (nowrap); Accounts "Active" badge was invisible (accent is a neutral surface; now primary); shortcuts sheet rows wrap keys under the label instead of squeezing the label; RepoDashboard "Not started" -> "Click to start".
 Key leak check: Ctrl+Up/Down/Tab are global shortcuts; the window capture listener preventDefault+stopPropagation, and TerminalView's xterm key handler returns false for matchShortcut, so nothing reaches the pty.
 Still off: many old replay checks fail (agent cards, tree counts) because the sidebar no longer has lead rows; replay's duplicate-name new-mission form stays open in later shots; Onboarding step "CLAUDE.md and enroll" touches the sidebar edge.
+
+## Round 2
+Replay checks rewritten for the new sidebar: no agent cards, one main-session entry and one Up next per space; stop-worker and dismiss now go through window.orc.stopWorker/dismissAgent (the card UI that held those buttons is gone; AgentCard.tsx is unused). Cancel of the new-mission form now matches by text (the old selector missed it). Onboarding step 4 renamed "Enroll" (the long label touched the list edge).
+tests/free.sh result (not green, none of it from this mission's files):
+- tests/control-server.smoke.ts: "h.roleOf is not a function" (test harness lacks roleOf added to control-server.ts); aborts free.sh under set -e.
+- tests/mission-flow.test.ts: FAIL "a new coordinator is told about earlier mission records".
+- Replay: only 2 checks red, "no ResizeObserver loop error while resizing" (column drag, tree/React Flow side) and "no console errors" (same message, 7x). Not confirmed whether it predates this mission; MissionTree is off limits.

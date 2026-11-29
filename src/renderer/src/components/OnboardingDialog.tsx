@@ -5,7 +5,7 @@ import type { EnrollmentScan } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 
-const STEPS = ['Scan', 'Git check', 'Permissions', 'CLAUDE.md and enroll'] as const
+const STEPS = ['Scan', 'Git check', 'Permissions', 'Enroll'] as const
 const STEP_HELP = [
   'We read this folder to pick sensible defaults. Nothing is changed yet.',
   'Missions need a git repository with at least one commit.',
