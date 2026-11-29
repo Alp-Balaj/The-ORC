@@ -26,6 +26,8 @@ interface Agent extends AgentView {
   /** Between UserPromptSubmit and Stop. Status can say "done" while the turn is still running
    *  (report_done is called mid-turn), so delivery checks this, not the status. */
   inTurn: boolean
+  /** Background subagents running (SubagentStart minus SubagentStop): the lead's own turn can end while they work. */
+  subagents: number
   /** The claude process, for orphan checks after a crash. */
   pid: number | null
   turnIdlePolls?: number
@@ -996,6 +998,7 @@ export class Missions implements ControlHandlers {
     const asking = agent.waitingOn === 'question'
     if (e.hook_event_name === 'UserPromptSubmit' || e.hook_event_name === 'PreToolUse') agent.inTurn = true
     if (e.hook_event_name === 'Stop' || e.hook_event_name === 'SessionEnd') agent.inTurn = false
+    if (e.hook_event_name === 'SessionEnd') agent.subagents = 0
     switch (e.hook_event_name) {
       case 'SessionStart':
         if (agent.status === 'starting') this.update(callerTerminal, { status: 'idle', activity: 'ready' })
@@ -1016,6 +1019,13 @@ export class Missions implements ControlHandlers {
           agent.pendingQuestion = null
         }
         const taskDone = (e.prompt ?? '').trim().startsWith('<task-notification')
+        // A reported worker given new work (the coordinator's message or the human) is reopened:
+        // not done, not merged, and it must call report_done again.
+        const reopen = agent.role === 'worker' && !!agent.doneSummary && !agent.mergerFor && agent.merge !== 'conflict' && (!!cross || human) && !taskDone
+        if (reopen) {
+          agent.doneSummary = null
+          agent.merge = null
+        }
         this.update(callerTerminal, {
           status: 'working',
           activity: cross ? `message from ${fromName}` : taskDone ? 'subagent finished' : 'thinking',
@@ -1030,6 +1040,14 @@ export class Missions implements ControlHandlers {
         if (human && agent.role === 'worker') this.humanSteered(mission, agent, e.prompt ?? '')
         break
       }
+      case 'SubagentStart':
+        agent.subagents++
+        if (!done && !asking) this.update(callerTerminal, { status: 'working', waitingOn: null })
+        break
+      case 'SubagentStop':
+        agent.subagents = Math.max(0, agent.subagents - 1)
+        this.emit()
+        break
       case 'PreToolUse':
       case 'PostToolUse':
         // A tool running means any permission prompt was answered yes.
@@ -1051,12 +1069,15 @@ export class Missions implements ControlHandlers {
         break
       case 'Stop':
         // A worker that has reported (and isn't in conflict) goes back to done, not idle.
-        if (!done && !asking) {
+        if (agent.subagents > 0) {
+          // Its turn ended while background subagents keep writing code: still busy, nothing to commit yet.
+          if (!asking) this.update(callerTerminal, { status: 'working', activity: `waiting on ${agent.subagents} subagent${agent.subagents > 1 ? 's' : ''}`, waitingOn: null })
+        } else if (!done && !asking) {
           const back = agent.doneSummary && agent.merge !== 'conflict' ? 'done' : 'idle'
           this.update(callerTerminal, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
         }
         // A worker that kept working after report_done: commit and merge what it did since.
-        if (agent.role === 'worker' && agent.doneSummary && (agent.merge === 'merged' || agent.merge === 'nothing') && !agent.mergerFor) {
+        if (agent.subagents === 0 && agent.role === 'worker' && agent.doneSummary && (agent.merge === 'merged' || agent.merge === 'nothing') && !agent.mergerFor) {
           const summary = agent.doneSummary
           this.gitWork = this.gitWork.then(() => this.afterDone(mission, agent, summary)).catch((err) => this.orcNote(mission, `git error after ${agent.name}'s follow-up work: ${String(err)}`))
         }
@@ -1577,6 +1598,7 @@ export class Missions implements ControlHandlers {
       tally: null,
       notes: [],
       inTurn: false,
+      subagents: 0,
       pid: null,
       token,
       missionId: mission.id,
@@ -1687,6 +1709,7 @@ export class Missions implements ControlHandlers {
           tally: transcriptPath ? new TranscriptTally(transcriptPath) : null,
           notes: notes ?? [],
           inTurn: false,
+          subagents: 0,
           token: '',
           missionId: mission.id,
           pid: null,
@@ -1793,6 +1816,7 @@ export class Missions implements ControlHandlers {
       if (a.status === 'exited') a.status = a.doneSummary && a.merge !== 'conflict' ? 'done' : a.question ? 'needs-you' : 'working'
       a.waitingOn = a.question ? 'question' : null
       a.inTurn = false
+      a.subagents = 0
       await this.relaunch(m, a, log)
     }
     this.feed(m, { kind: 'orc', from: 'you', to: null, text: `mission restarted: ${log.length ? log.map((l) => l.replace(`${m.name}/`, '')).join('; ') : 'no sessions to bring back'}`, status: 'ok' })
@@ -1828,7 +1852,7 @@ function agentView(a: Agent): AgentView {
     parent: a.parent,
     task: a.task,
     status: a.status,
-    inTurn: a.inTurn,
+    inTurn: a.inTurn || a.subagents > 0,
     activity: a.activity,
     lastInstructionBy: a.lastInstructionBy,
     lastInstructionAt: a.lastInstructionAt,
