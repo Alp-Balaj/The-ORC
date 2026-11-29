@@ -131,6 +131,21 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
     if (e.key === 'Enter') e.currentTarget.blur()
   }
 
+  // Focus trap: Tab wraps inside the panel. Enter outside a field or button is "Done".
+  const onPanelKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key === 'Tab') {
+      const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button, input, [href], [tabindex]:not([tabindex="-1"])')).filter((el) => !(el as HTMLButtonElement).disabled)
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'checkbox') {
+      e.preventDefault()
+      onClose()
+    }
+  }
+
   const enabled = entry?.enabled ?? false
   const state = entry?.state ?? 'off'
   const st = stateLabel[state]
@@ -143,7 +158,7 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Loop setup" data-testid="loop-setup" className={dialogPanel("md")}>
+      <div role="dialog" aria-modal="true" aria-label="Loop setup" data-testid="loop-setup" className={dialogPanel("md")} onKeyDown={onPanelKey}>
         <div className="flex items-start justify-between gap-3 px-4 pt-3.5 pb-2">
           <div className="flex items-start gap-2.5">
             <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Repeat className="size-3.5" /></div>
