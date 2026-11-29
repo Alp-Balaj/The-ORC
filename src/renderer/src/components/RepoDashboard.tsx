@@ -128,7 +128,7 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
             <Compass className="size-3.5 shrink-0 text-muted-foreground" />
             <StatusDot status={mainDot} />
             <span className="min-w-0 flex-1 truncate text-[13px]" data-testid="dash-main-activity">
-              {main?.activity || (mainLive ? statusLabel[mainDot] : 'Not started')}
+              {main?.activity || (mainLive ? statusLabel[mainDot] : 'Click to start')}
             </span>
             <Button size="sm" variant="outline" className="shrink-0 text-xs" data-testid="dash-open-main" onClick={onOpenMain}>
               {mainLive ? 'Open terminal' : <><Play /> Start main session</>}

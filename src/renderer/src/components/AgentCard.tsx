@@ -82,9 +82,17 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
       data-testid="agent-card"
       data-agent={a.name}
       data-status={a.status}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
       onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+        e.preventDefault()
+        onSelect()
+      }}
       className={cn(
-        'group relative cursor-pointer rounded-md px-2 py-1 transition-colors',
+        'group relative cursor-pointer rounded-md px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
         selected ? 'bg-selected' : cardClass[a.status]
       )}
     >
@@ -94,15 +102,15 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
       <div className={cn('min-w-0 transition-opacity', !selected && !crashed && (a.status === 'done' || a.status === 'exited') && 'opacity-70 group-hover:opacity-100')}>
       <div className="flex min-w-0 items-center gap-2">
         <StatusDot status={a.status} crashed={crashed} />
-        <span className={cn('min-w-0 truncate text-[13px] font-medium', a.status === 'idle' || a.status === 'starting' ? 'text-muted-foreground' : 'text-foreground')}>{a.name}</span>
-        <span className={cn('ml-auto shrink-0 text-[11px]', crashed ? 'font-medium text-destructive' : labelClass[a.status])} title={crashed ? `Its process exited with code ${a.exitCode}` : undefined}>{crashed ? 'crashed' : statusLabel[a.status]}</span>
+        <span className={cn('min-w-0 truncate text-base font-medium', a.status === 'idle' || a.status === 'starting' ? 'text-muted-foreground' : 'text-foreground')} title={a.name}>{a.name}</span>
+        <span className={cn('ml-auto min-w-[4.5rem] shrink-0 text-right text-xs tabular-nums', crashed ? 'font-medium text-destructive' : labelClass[a.status])} title={crashed ? `Its process exited with code ${a.exitCode}` : undefined}>{crashed ? 'crashed' : statusLabel[a.status]}</span>
         {onStop && !confirming && (
           <button
             data-testid="stop-worker"
             aria-label={`Stop ${a.name}`}
             title="Stop this worker"
             className={cn(
-              'grid size-5 shrink-0 cursor-pointer place-items-center rounded text-faint opacity-0 transition-[opacity,color] hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none group-hover:opacity-100',
+              'grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-faint opacity-0 transition-[opacity,color] hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none group-hover:opacity-100',
               selected && 'opacity-100'
             )}
             onClick={(e) => {
@@ -118,7 +126,7 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
             data-testid="dismiss-agent"
             aria-label={`Remove ${a.name}`}
             title="Remove this exited worker from the cards and tree. Its report, worktree and branch are kept."
-            className="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-faint hover:bg-destructive/10 hover:text-destructive focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-faint hover:bg-destructive/10 hover:text-destructive focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
             onClick={(e) => {
               e.stopPropagation()
               onDismiss()
@@ -137,8 +145,8 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.key === 'Escape' && setConfirming(false)}
         >
-          <div className="text-[12px] font-medium text-foreground">Stop {a.name}?</div>
-          <div className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">{stopConsequence(a)}</div>
+          <div className="text-sm font-medium text-foreground">Stop {a.name}?</div>
+          <div className="mt-0.5 text-xs leading-snug text-muted-foreground">{stopConsequence(a)}</div>
           <div className="mt-1.5 flex justify-end gap-1.5">
             <Button size="xs" variant="ghost" autoFocus onClick={() => setConfirming(false)}>
               Keep running
@@ -162,8 +170,8 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
           </div>
         </div>
       )}
-      {a.activity && <div className="truncate pl-4 font-mono text-[11px] text-muted-foreground" title={a.activity}>{a.activity}</div>}
-      <div className="flex min-w-0 items-center gap-1 pl-4 text-[10.5px] text-faint">
+      {a.activity && <div className="truncate pl-4 font-mono text-xs text-muted-foreground" title={a.activity}>{a.activity}</div>}
+      <div className="flex min-w-0 items-center gap-1 pl-4 text-2xs text-faint">
         {a.branch && a.role === 'worker' && <span className="min-w-0 truncate" title={a.branch}>{a.branch.split('/').slice(-1)[0]}</span>}
         {a.branch && a.role === 'worker' && a.tokens > 0 && <span aria-hidden className="shrink-0">·</span>}
         {a.tokens > 0 && <span className="shrink-0 tabular-nums" title={`${a.tokens} tokens · context ${a.contextTokens}`}>{formatTokens(a.tokens)} tok</span>}
@@ -174,15 +182,15 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
         )}
       </div>
       {a.merge === 'merged' && (
-        <div className="mt-0.5 flex items-center gap-1 pl-4 text-[11px] text-muted-foreground" data-testid="merge-state" data-merge="merged"><GitMerge className="size-3 shrink-0 text-working" /> merged into integration</div>
+        <div className="mt-0.5 flex items-center gap-1 pl-4 text-xs text-muted-foreground" data-testid="merge-state" data-merge="merged"><GitMerge className="size-3.5 shrink-0 text-working" /> merged into integration</div>
       )}
       {a.merge === 'conflict' && (
-        <div className="mt-1.5 flex min-w-0 items-center gap-1 pl-4 text-[11px] text-destructive" data-testid="merge-state" data-merge="conflict" title={a.conflictFiles.join(', ')}><Swords className="size-3 shrink-0" /> <span className="truncate">conflict: {a.conflictFiles.join(', ')}</span></div>
+        <div className="mt-1.5 flex min-w-0 items-center gap-1 pl-4 text-xs text-destructive" data-testid="merge-state" data-merge="conflict" title={a.conflictFiles.join(', ')}><Swords className="size-3.5 shrink-0" /> <span className="truncate">conflict: {a.conflictFiles.join(', ')}</span></div>
       )}
       {a.merge === 'review' && (
         <button
           data-testid="review-worker"
-          className="mt-1.5 ml-4 flex w-[calc(100%-1rem)] cursor-pointer items-center justify-center gap-1 rounded-md border border-needs/40 bg-needs/10 py-1 text-[12px] font-medium text-needs transition-colors hover:border-needs/60 hover:bg-needs/15 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          className="mt-1.5 ml-4 flex w-[calc(100%-1rem)] cursor-pointer items-center justify-center gap-1 rounded-md border border-needs/40 bg-needs/10 py-1 text-sm font-medium text-needs transition-colors hover:border-needs/60 hover:bg-needs/15 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           onClick={(e) => {
             e.stopPropagation()
             onReview?.()
@@ -192,15 +200,15 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
         </button>
       )}
       {a.question && (
-        <div className="mt-1.5 ml-4 flex min-w-0 gap-1.5 rounded-md bg-needs/10 px-2 py-1 text-[12px] leading-snug text-foreground">
+        <div className="mt-1.5 ml-4 flex min-w-0 gap-1.5 rounded-md bg-needs/10 px-2 py-1 text-sm leading-snug text-foreground">
           <CircleHelp className="mt-px size-3.5 shrink-0 text-needs" />
           <span className="min-w-0 break-words">{a.question}</span>
         </div>
       )}
       {a.doneSummary && (
-        <div className="mt-1.5 flex min-w-0 gap-1.5 pl-4 text-[11.5px] text-muted-foreground">
+        <div className="mt-1.5 flex min-w-0 gap-1.5 pl-4 text-xs text-muted-foreground">
           <CheckCheck className="mt-px size-3.5 shrink-0 text-done" />
-          <span className="line-clamp-2">{a.doneSummary}</span>
+          <span className="line-clamp-2" title={a.doneSummary}>{a.doneSummary}</span>
         </div>
       )}
       </div>

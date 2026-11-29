@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CircleCheck, GitMerge, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
+import { AlertTriangle, CircleCheck, GitMerge, Loader2, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
 import { isMainSessionTerminal, missionFailure, shownAgents, type AgentView, type AppRunView, type MainSessionView, type MissionView, type SpaceView } from '../../shared/types'
 import { CommandPalette } from './components/CommandPalette'
 import { Banner } from './components/Banner'
@@ -98,6 +98,8 @@ export function App(): React.JSX.Element {
   // The app being built, running from one mission's integration branch (one at a time).
   const [appRun, setAppRun] = useState<AppRunView | null>(null)
   const [appBusy, setAppBusy] = useState(false)
+  // Why the last start failed (IPC rejected); cleared on the next start.
+  const [appError, setAppError] = useState<string | null>(null)
   const [, tick] = useState(0)
   // A failed action (IPC rejected) shows here instead of disappearing into the console.
   const [actionError, setActionError] = useState<string | null>(null)
@@ -287,16 +289,22 @@ export function App(): React.JSX.Element {
   const space = mission ? spaces.find((s) => s.root === mission.repoPath) : undefined
   const missionApp = appRun && mission && appRun.missionId === mission.id ? appRun : null
   const runApp = (): void => {
-    if (!mission) return
+    if (!mission || appBusy) return
     setAppBusy(true)
-    void window.orc.runApp(mission.id).then(() => setView('app')).finally(() => setAppBusy(false))
+    setAppError(null)
+    // The app view shows the starting panel (or the failure) until the app's terminal exists.
+    setView('app')
+    window.orc
+      .runApp(mission.id)
+      .catch((err: unknown) => setAppError(String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+      .finally(() => setAppBusy(false))
   }
   const stopApp = (): void => {
     setAppBusy(true)
     void window.orc.stopApp().finally(() => setAppBusy(false))
   }
   const runTitle = !space?.runCommand
-    ? 'Set a run command for this space first (the gear next to the space)'
+    ? 'No run command set. Open Space settings (the gear beside this repo in the sidebar) and enter one under Run command.'
     : appRun?.status === 'running' && appRun.missionId !== mission?.id
       ? `Stops ${appRun.missionName}'s app, then runs "${space.runCommand}" from this mission's integration branch`
       : `Runs "${space.runCommand}" from this mission's integration branch`
@@ -339,22 +347,32 @@ export function App(): React.JSX.Element {
   // Shortcut handlers read this render's state through a ref, so they never see stale state.
   const onKey = (id: ShortcutId, arg?: number): void => {
     switch (id) {
+      case 'nextSpace':
+      case 'prevSpace': {
+        if (roots.length === 0) return
+        const cur = currentRoot ? roots.indexOf(currentRoot) : -1
+        const step = id === 'nextSpace' ? 1 : -1
+        selectMain(roots[cur < 0 ? 0 : (cur + step + roots.length) % roots.length])
+        focusActiveTerminal()
+        return
+      }
       case 'nextMission':
-      case 'prevMission':
+      case 'prevMission': {
+        // Sidebar order inside the current space: its main session, then its missions.
+        if (!currentRoot) return
+        const list = ['main', ...sortMissions(missions.filter((m) => m.repoPath === currentRoot), getMissionSort()).map((m) => m.id)]
+        const cur = mainRoot === currentRoot ? 0 : dashRoot || !mission ? -1 : list.indexOf(mission.id)
+        const step = id === 'nextMission' ? 1 : -1
+        const t = list[cur < 0 ? 0 : (cur + step + list.length) % list.length]
+        if (t === 'main') selectMain(currentRoot)
+        else selectMission(t)
+        focusActiveTerminal()
+        return
+      }
       case 'missionN': {
-        // Same order as the sidebar (it sorts each space by the saved sort), so next = down the list.
-        const sort = getMissionSort()
-        const ordered = roots.flatMap((root) => sortMissions(missions.filter((m) => m.repoPath === root), sort))
-        if (ordered.length === 0) return
-        const cur = mission ? ordered.findIndex((m) => m.id === mission.id) : -1
-        let i: number
-        if (id === 'missionN') {
-          i = arg === 9 ? ordered.length - 1 : (arg ?? 1) - 1
-          if (i >= ordered.length) return
-        } else {
-          const step = id === 'nextMission' ? 1 : -1
-          i = cur < 0 ? 0 : (cur + step + ordered.length) % ordered.length
-        }
+        const ordered = roots.flatMap((root) => sortMissions(missions.filter((m) => m.repoPath === root), getMissionSort()))
+        const i = arg === 9 ? ordered.length - 1 : (arg ?? 1) - 1
+        if (i < 0 || i >= ordered.length) return
         selectMission(ordered[i].id)
         focusActiveTerminal()
         return
@@ -534,16 +552,16 @@ export function App(): React.JSX.Element {
           </Button>
         </div>
         {dashRoot ? (
-          <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-dash">
+          <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-dash">
             <span className="shrink-0 text-muted-foreground">Repo</span>
             <span className="shrink-0 text-faint">/</span>
             <span className="truncate font-semibold" title={dashRoot}>{dashRoot.split(/[\\/]/).pop()}</span>
           </div>
         ) : mainSelected ? (
           <>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-main">
+            <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-main">
               <span className="shrink-0 font-semibold">Main session</span>
-              <span className="truncate text-muted-foreground">oversees {main?.repoName ?? 'this repo'}</span>
+              <span className="truncate text-muted-foreground" title={`Oversees ${main?.repoName ?? 'this repo'}`}>oversees {main?.repoName ?? 'this repo'}</span>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {mainRunning ? (
@@ -559,10 +577,10 @@ export function App(): React.JSX.Element {
           </>
         ) : mission ? (
           <>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-mission">
+            <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-mission">
               <span className="shrink-0 text-muted-foreground">{mission.repoPath.split(/[\\/]/).pop()}</span>
               <span className="shrink-0 text-faint">/</span>
-              <span className="truncate font-semibold">{mission.name}</span>
+              <span className="truncate font-semibold" title={mission.name}>{mission.name}</span>
             </div>
             {mission.state === 'stopped' && (
               <div className="flex shrink-0 items-center gap-1">
@@ -625,7 +643,7 @@ export function App(): React.JSX.Element {
                     <Square /> {appBusy ? 'Stopping…' : 'Stop app'}
                   </Button>
                 ) : (
-                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy || !!mission.mergedToMain} data-testid="run-app" title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle} onClick={runApp}>
+                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy || !!mission.mergedToMain || !space?.runCommand} data-testid="run-app" title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle} onClick={runApp}>
                     <MonitorPlay /> {appBusy ? 'Starting…' : 'Run app'}
                   </Button>
                 )}
@@ -680,7 +698,7 @@ export function App(): React.JSX.Element {
                 data-testid="open-main-merge"
                 title={onOrc ? withHint(`Merge the ORC branch (${onOrc} integrated mission${onOrc === 1 ? '' : 's'}) into ${mission.mainBranch}`, 'mergeScreen') : 'No mission integrated into the ORC branch yet'}
               >
-                <GitMerge /> Merge to main{onOrc > 0 && <span className="rounded bg-primary-foreground/20 px-1 font-mono text-[11px]" data-testid="orc-count">{onOrc}</span>}
+                <GitMerge /> Merge to main{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
               </Button>
             </div>
           </>
@@ -693,7 +711,7 @@ export function App(): React.JSX.Element {
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
           <CircleCheck className="size-4 shrink-0 text-done" />
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 truncate" title={`All leads are done. ${readyChecks(mission).text}`}>
             <span className="font-medium">All leads are done.</span> <span className="text-muted-foreground">{readyChecks(mission).text}</span>
           </span>
           <Button size="xs" variant="outline" className="ml-auto shrink-0" data-testid="ready-review-merge" onClick={() => { dismissBand(mission.id); setView('merge') }}>
@@ -711,15 +729,12 @@ export function App(): React.JSX.Element {
         missions={missions}
         appRun={appRun}
         selectedMission={mainSelected || dashRoot ? null : mission?.id ?? null}
-        selectedTerminal={mainSelected || dashRoot ? null : agent?.terminalId ?? null}
         mains={mains}
         mainRoot={mainRoot}
         dashRoot={dashRoot}
         onSelectRepo={selectRepo}
         onSelectMain={selectMain}
         onSelectMission={selectMission}
-        onSelectAgent={selectAgent}
-        onReview={(name) => setView({ review: name })}
       />}
 
       {/* Terminal */}
@@ -748,6 +763,14 @@ export function App(): React.JSX.Element {
         )}
         {/* Under the header; keep below the failure banner when both show. */}
         {actionError && <Banner text={`Action failed: ${actionError}`} testId="action-error" onDismiss={() => setActionError(null)} />}
+        {appError && mission && !mainSelected && !dashRoot && (
+          <Banner
+            text={`Couldn't start the app: ${appError}`}
+            testId="app-error"
+            onDismiss={() => setAppError(null)}
+            action={{ label: 'Retry', onClick: runApp, testId: 'app-error-retry' }}
+          />
+        )}
         {!mainSelected && !dashRoot && mission && <SplitPanel mission={mission} />}
         {dashRoot ? (
           <RepoDashboard
@@ -766,14 +789,14 @@ export function App(): React.JSX.Element {
               <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent="main-session">
                 <TerminalSquare className="size-3.5 shrink-0" />
                 <span className="shrink-0 font-medium text-foreground">{main.sessionName}</span>
-                <span className="min-w-0 truncate text-[11px] text-faint">{main.activity || (mainRunning ? '' : 'Ended. Start begins a new conversation.')}</span>
+                <span className="min-w-0 truncate text-xs text-faint" title={main.activity || undefined}>{main.activity || (mainRunning ? '' : 'Ended. Start begins a new conversation.')}</span>
               </div>
               <TerminalView key={main.terminalId} id={main.terminalId} />
             </>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="main-empty">
               <div className="text-sm font-medium">Main session</div>
-              <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+              <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
                 One Claude Code session above {main?.repoName ?? 'this repo'}'s missions. It sees only this repo's missions, queue and docs, and it does not own any of them.
               </p>
               <Button size="sm" data-testid="main-start-empty" onClick={() => mainRoot && void window.orc.startMainSession(mainRoot)}>
@@ -796,13 +819,34 @@ export function App(): React.JSX.Element {
               setMergeNotice(`Merged the ORC branch into ${mission.mainBranch}; cleared ${n} mission${n === 1 ? '' : 's'}`)
             }}
           />
+        ) : mission && view === 'app' && !missionApp && (appBusy || appError) ? (
+          appBusy ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="app-starting" role="status">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              <div className="text-sm font-medium">Starting the app…</div>
+              {space?.runCommand && <code className="max-w-full truncate rounded-md border bg-card px-2 py-1 font-mono text-xs text-muted-foreground" title={space.runCommand}>{space.runCommand}</code>}
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 items-center justify-center p-8" data-testid="app-failed">
+              <div className="w-full max-w-lg min-w-0 rounded-lg border border-destructive/50 bg-destructive/5 p-4">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <AlertTriangle className="size-4 shrink-0 text-destructive" />
+                  Couldn&apos;t start the app
+                </div>
+                <pre className="mt-3 max-h-48 overflow-auto rounded-md border bg-card p-3 font-mono text-xs whitespace-pre-wrap break-words text-foreground">{appError}</pre>
+                <Button size="sm" className="mt-3" data-testid="app-retry" onClick={runApp}>
+                  <RotateCcw /> Retry
+                </Button>
+              </div>
+            </div>
+          )
         ) : view === 'app' && missionApp ? (
           <>
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="app-head">
               <MonitorPlay className="size-3.5 shrink-0" />
               <span className="shrink-0 font-medium text-foreground">App</span>
-              <span className="min-w-0 truncate font-mono text-[11px]">{missionApp.command}</span>
-              <span className="min-w-0 truncate font-mono text-[11px] text-faint">{missionApp.cwd}</span>
+              <span className="min-w-0 truncate font-mono text-xs" title={missionApp.command}>{missionApp.command}</span>
+              <span className="min-w-0 truncate font-mono text-xs text-faint" title={missionApp.cwd}>{missionApp.cwd}</span>
               {missionApp.status === 'exited' && (
                 <Badge variant="exited" className="ml-auto shrink-0" data-testid="app-exited">exited{missionApp.exitCode !== null ? ` (${missionApp.exitCode})` : ''}</Badge>
               )}
@@ -814,12 +858,19 @@ export function App(): React.JSX.Element {
           </>
         ) : mission && typeof view === 'object' ? (
           <ReviewScreen mission={mission} agent={view.review} onBack={() => setView('terminal')} />
+        ) : agent?.role === 'coordinator' && agent.status === 'starting' ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="coordinator-starting" role="status">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            <div className="text-sm font-medium">Starting the coordinator…</div>
+            <code className="max-w-full truncate rounded-md border bg-card px-2 py-1 font-mono text-xs text-muted-foreground" title={agent.cwd}>{agent.cwd}</code>
+          </div>
         ) : agent ? (
           <>
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent={agent.name}>
               <TerminalSquare className="size-3.5 shrink-0" />
               <span className="shrink-0 font-medium text-foreground">{agent.sessionName}</span>
-              <span className="min-w-0 truncate font-mono text-[11px] text-faint">{agent.cwd}</span>
+              <span className="min-w-0 truncate font-mono text-xs text-faint" title={agent.cwd}>{agent.cwd}</span>
+              {agent.status === 'exited' && <Badge variant="exited" className="ml-auto shrink-0" data-testid="agent-exited">ended</Badge>}
             </div>
             {agent.question && (
               <div className="question-banner" data-testid="question-banner" title={agent.question}>
@@ -829,7 +880,7 @@ export function App(): React.JSX.Element {
             <TerminalView key={agent.terminalId} id={agent.terminalId} />
           </>
         ) : (
-          <EmptyState hasRepo={spaces.length > 0} hasMission={missions.length > 0} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)} />
+          <EmptyState hasRepo={spaces.length > 0} hasMission={missions.length > 0} selected={!!mission} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)} />
         )}
       </main>
 
@@ -841,7 +892,7 @@ export function App(): React.JSX.Element {
           <Button
             size="sm"
             variant="ghost"
-            className={cn('h-6 px-1.5 text-[11px]', showMessages && 'bg-selected text-foreground hover:bg-selected')}
+            className={cn('h-6 px-1.5 text-xs', showMessages && 'bg-selected text-foreground hover:bg-selected')}
             onClick={() => setShowMessages((v) => !v)}
             aria-pressed={showMessages}
             title={showMessages ? 'Messages shown on the tree: click to hide' : 'Draw messages between agents on the tree'}

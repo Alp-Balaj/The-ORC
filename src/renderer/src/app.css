@@ -35,6 +35,33 @@
   --color-edge: #34363c;
   --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
   --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
+
+  /* TYPE SCALE (use these classes, never text-[Npx]):
+     text-2xs 10.5/14  tiny meta, kbd, counters      (old 10, 10.5)
+     text-xs  11.5/16  captions, hints, badges, labels (old 11, 11.5)
+     text-sm  12/17    dense UI body, list rows        (old 12, 12.5)
+     text-base 13/18   default body, buttons, inputs   (old 13)
+     text-lg  15/21    sub-headings, dialog titles     (old 14, 15, 16)
+     text-xl  20/26    page / empty-state headings     (old 17, 20)
+     RADIUS: rounded-sm 4px inline chips, kbd, badges (old rounded-sm, rounded, rounded-[5px])
+             rounded-md 6px controls: buttons, inputs, rows (old rounded-md)
+             rounded-lg 8px panels, cards, popovers (old rounded-lg)
+             rounded-xl 12px dialogs (old rounded-xl)
+             rounded-full pills, dots, avatars
+     SPACING: Tailwind's default 4px scale (p-1 = 4px); prefer 1,1.5,2,3,4,6.
+     MOTION: default transition is 150ms (just add `transition-colors`); use duration-100 for press/active, duration-200 for panels. */
+  --text-2xs: 10.5px; --text-2xs--line-height: 14px;
+  --text-xs: 11.5px; --text-xs--line-height: 16px;
+  --text-sm: 12px; --text-sm--line-height: 17px;
+  --text-base: 13px; --text-base--line-height: 18px;
+  --text-lg: 15px; --text-lg--line-height: 21px;
+  --text-xl: 20px; --text-xl--line-height: 26px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
 /* Light: off-white chrome, white content, hairline zinc borders, darker status colours. */
@@ -205,7 +232,8 @@
   * { border-color: var(--color-border); }
   ::selection { background: color-mix(in srgb, var(--color-primary) 35%, transparent); }
 
-  /* Thin, quiet scrollbars: 10px hit area, 6px visible thumb. */
+  /* Thin, quiet scrollbars (Firefox-style property + WebKit pseudo-elements). */
+  * { scrollbar-width: thin; scrollbar-color: var(--color-scrollbar) transparent; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb {
     background: var(--color-scrollbar);
@@ -216,8 +244,20 @@
   ::-webkit-scrollbar-thumb:hover { background: var(--color-scrollbar-hover); background-clip: padding-box; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-corner { background: transparent; }
+
+  /* One focus ring everywhere: 2px --color-ring, 2px offset; keyboard only. Primitives that draw their own ring opt out with focus-visible:outline-none. */
+  :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  button, [role="button"] { cursor: pointer; }
+  button:disabled, [aria-disabled="true"] { cursor: default; }
 }
 
+/* Reduced motion: no animation or transitions. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
 /* xterm: Tailwind's preflight must not reach inside the terminal. */
 .xterm .xterm-viewport { background: transparent !important; }
 .xterm .xterm-viewport::-webkit-scrollbar { width: 10px; }
@@ -283,7 +323,7 @@
 .accent-rule::before { content: ""; position: absolute; left: 0; top: 0; width: 24px; height: 1px; background: var(--color-primary); }
 
 /* Shared section/panel title: matches the "Mission tree" title, in the accent color. */
-.section-title { font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--color-primary); }
+.section-title { font-size: var(--text-xs); font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--color-primary); }
 
 /* Folded workers fade/slide in when a lead's "+N done" chip is expanded; none for reduced motion. */
 @keyframes orc-fold-in { from { opacity: 0; transform: translateY(-4px); } }

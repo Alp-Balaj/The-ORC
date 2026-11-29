@@ -97,7 +97,7 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
         className="mt-[12vh] flex max-h-[70vh] w-full max-w-[560px] flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-2xl"
       >
         <div className="flex items-center gap-2 border-b px-3.5">
-          <Search className="size-4 shrink-0 text-faint" />
+          <Search className="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <input
             autoFocus
             value={query}
@@ -107,16 +107,19 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
             }}
             onKeyDown={onKeyDown}
             placeholder="Jump to a mission, agent or command"
-            className="h-11 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-faint"
+            className="h-11 min-w-0 flex-1 bg-transparent text-lg outline-none placeholder:text-faint"
             role="combobox"
+            aria-label="Search missions, agents and commands"
+            aria-autocomplete="list"
             aria-expanded="true"
             aria-controls="command-palette-list"
+            aria-activedescendant={items.length ? `command-palette-opt-${safeActive}` : undefined}
           />
           <Kbd keys="Escape" />
         </div>
-        <div ref={listRef} id="command-palette-list" role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div ref={listRef} id="command-palette-list" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {items.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[13px] text-muted-foreground">No match for “{query.trim()}”</div>
+            <div className="px-3 py-8 text-center text-base text-muted-foreground">No match for “{query.trim()}”</div>
           ) : (
             items.map((it, i) => (
               <div key={it.key}>
@@ -124,23 +127,24 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
                   <div className="px-2 pt-2 pb-1 section-title">{SECTION[it.kind]}</div>
                 )}
                 <div
+                  id={`command-palette-opt-${i}`}
                   role="option"
                   aria-selected={i === safeActive}
                   data-index={i}
                   onMouseMove={() => i !== safeActive && setActive(i)}
                   onClick={() => choose(it)}
                   className={cn(
-                    'flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px]',
+                    'flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-base',
                     i === safeActive ? 'bg-selected text-foreground' : 'text-foreground/90 hover:bg-accent'
                   )}
                 >
                   <span className="flex w-3.5 shrink-0 items-center justify-center">
                     {it.kind === 'agent' && <StatusDot status={it.status} />}
                   </span>
-                  <span className="truncate">{it.title}</span>
-                  {it.kind !== 'command' && <span className="truncate text-[12px] text-faint">{it.detail}</span>}
+                  <span className="truncate" title={it.title}>{it.title}</span>
+                  {it.kind !== 'command' && <span className="truncate text-sm text-faint" title={it.detail}>{it.detail}</span>}
                   {it.kind === 'mission' && it.current && (
-                    <span className="shrink-0 rounded bg-primary/15 px-1.5 text-[10.5px] leading-4 font-medium text-primary">current</span>
+                    <span className="shrink-0 rounded-sm bg-primary/15 px-1.5 text-2xs leading-4 font-medium text-primary">current</span>
                   )}
                   <span className="ml-auto" />
                   {it.kind === 'command' && <Kbd keys={it.keys} />}
@@ -149,7 +153,7 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
             ))
           )}
         </div>
-        <div className="flex items-center gap-3 border-t px-3.5 py-2 text-[11px] text-faint">
+        <div className="flex items-center gap-3 border-t px-3.5 py-2 text-xs text-faint">
           <span className="flex items-center gap-1"><Kbd keys="ArrowUp" /><Kbd keys="ArrowDown" /> navigate</span>
           <span className="flex items-center gap-1"><Kbd keys="Enter" /> open</span>
           <span className="flex items-center gap-1"><Kbd keys="Escape" /> close</span>

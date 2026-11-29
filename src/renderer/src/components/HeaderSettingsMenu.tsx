@@ -30,7 +30,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 }
 function Row({ label, children, title, testId }: { label: string; children: React.ReactNode; title?: string; testId?: string }): React.JSX.Element {
   return (
-    <div className="flex min-h-7.5 items-center justify-between gap-4 text-[12px]" title={title}>
+    <div className="flex min-h-7.5 items-center justify-between gap-4 text-sm" title={title}>
       <span className="text-muted-foreground">{label}</span>
       <span className="min-w-0 truncate text-right" data-testid={testId}>{children}</span>
     </div>
@@ -55,6 +55,25 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
     } catch (e) {
       setShortcut({ state: 'error', message: e instanceof Error ? e.message : String(e) })
     }
+  }
+  // Arrow keys move between the menu's buttons; ArrowDown on the closed trigger opens it and focuses the first one.
+  const focusFirst = useRef(false)
+  const menuButtons = (): HTMLElement[] =>
+    Array.from(root.current?.querySelectorAll<HTMLElement>('[data-testid=header-settings-menu] button:not(:disabled)') ?? [])
+  useEffect(() => {
+    if (open && focusFirst.current) {
+      focusFirst.current = false
+      menuButtons()[0]?.focus()
+    }
+  }, [open])
+  const onMenuKey = (e: React.KeyboardEvent): void => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const btns = menuButtons()
+    if (!btns.length) return
+    e.preventDefault()
+    const i = btns.indexOf(document.activeElement as HTMLElement)
+    const next = e.key === 'ArrowDown' ? (i + 1) % btns.length : (i <= 0 ? btns.length - 1 : i - 1)
+    btns[next].focus()
   }
   const shortcutLabel = { idle: 'Add to desktop', busy: 'Adding…', created: 'Added', exists: 'Icon updated', unsupported: 'Add to desktop', error: 'Add to desktop' }[shortcut.state]
   // A failure rejects the invoke: App's unhandledrejection handler shows it in the action-error banner.
@@ -101,11 +120,18 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
         aria-controls={id}
         data-testid="header-settings"
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault()
+            focusFirst.current = true
+            setOpen(true)
+          }
+        }}
       >
         <SlidersHorizontal />
       </Button>
       {open && (
-        <div id={id} role="dialog" aria-label="Settings" data-testid="header-settings-menu" className="absolute right-0 top-full z-50 mt-1.5 w-72 divide-y rounded-lg border bg-card py-1 text-card-foreground shadow-lg">
+        <div id={id} role="dialog" aria-label="Settings" data-testid="header-settings-menu" onKeyDown={onMenuKey} className="absolute right-0 top-full z-50 mt-1.5 w-72 divide-y rounded-lg border bg-card py-1 text-card-foreground shadow-lg">
           {mission && (
             <Section label="Mission">
               <Row label="Permissions" title="Every session in this mission uses this permission mode">{modeLabel[mission.permissionMode] ?? mission.permissionMode}</Row>
@@ -127,28 +153,28 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
             <Row label="Accent"><AccentPicker /></Row>
           </Section>
           <Section label="App">
-            <Button variant="outline" size="sm" className="w-full justify-start text-[12px]" disabled={updating || updated === 'restarting'} title={canRestart ? 'Rebuilds the stable copy of main (scripts/orc-app.sh), then restarts the app into it.' : 'Rebuilds the stable copy of main (scripts/orc-app.sh). This copy is not the stable one, so it is not restarted.'} data-testid="update-app" onClick={() => void updateApp()}>
+            <Button variant="outline" size="sm" className="w-full justify-start text-sm" disabled={updating || updated === 'restarting'} title={canRestart ? 'Rebuilds the stable copy of main (scripts/orc-app.sh), then restarts the app into it.' : 'Rebuilds the stable copy of main (scripts/orc-app.sh). This copy is not the stable one, so it is not restarted.'} data-testid="update-app" onClick={() => void updateApp()}>
               {updating ? <Loader2 className="animate-spin" /> : <Download />} {updating ? 'Updating…' : updated === 'restarting' ? 'Restarting…' : canRestart ? 'Update & restart' : 'Update app'}
             </Button>
-            <p className="text-[11.5px] leading-snug text-muted-foreground" data-testid="update-app-status" role="status">
+            <p className="text-xs leading-snug text-muted-foreground" data-testid="update-app-status" role="status">
               {updating ? 'Rebuilding the stable copy of main. This can take a few minutes.' : updated === 'restarting' ? 'Updated. Restarting The ORC into the new version…' : updated ? 'Updated. Quit and reopen The ORC to run the new version.' : canRestart ? 'Rebuilds the stable copy from the latest main, then restarts into it.' : 'Rebuilds the stable copy from the latest main. Restart to use it.'}
             </p>
-            <Button variant="outline" size="sm" className="w-full justify-start text-[12px]" disabled={shortcut.state === 'busy'} title="Puts a launcher for this copy of The ORC on the Desktop (and in the app launcher on Linux), in the current accent color. Click again to update its icon." data-testid="desktop-shortcut" onClick={() => void addToDesktop()}>
+            <Button variant="outline" size="sm" className="w-full justify-start text-sm" disabled={shortcut.state === 'busy'} title="Puts a launcher for this copy of The ORC on the Desktop (and in the app launcher on Linux), in the current accent color. Click again to update its icon." data-testid="desktop-shortcut" onClick={() => void addToDesktop()}>
               {shortcut.state === 'busy' ? <Loader2 className="animate-spin" /> : shortcut.state === 'created' ? <Check /> : <MonitorUp />} {shortcutLabel}
             </Button>
             {shortcut.message && shortcut.state !== 'busy' && (
-              <p className={cn('text-[11px] leading-snug', shortcut.state === 'error' ? 'text-destructive' : 'text-muted-foreground')} data-testid="desktop-shortcut-status" role="status">{shortcut.message}</p>
+              <p className={cn('text-xs leading-snug', shortcut.state === 'error' ? 'text-destructive' : 'text-muted-foreground')} data-testid="desktop-shortcut-status" role="status">{shortcut.message}</p>
             )}
           </Section>
           <div className="px-1.5 pt-1">
-            <Button variant="ghost" size="sm" className="w-full justify-start text-[12px] text-muted-foreground" title={withHint('Keyboard shortcuts', 'shortcuts')} data-testid="open-shortcuts" onClick={() => { setOpen(false); onShortcuts() }}>
+            <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" title={withHint('Keyboard shortcuts', 'shortcuts')} data-testid="open-shortcuts" onClick={() => { setOpen(false); onShortcuts() }}>
               <Keyboard /> Keyboard shortcuts
             </Button>
-            <Button variant="ghost" size="sm" className="w-full justify-start text-[12px] text-muted-foreground" data-testid="open-accounts" onClick={() => { setOpen(false); onAccounts() }}>
+            <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" data-testid="open-accounts" onClick={() => { setOpen(false); onAccounts() }}>
               <UserRound /> Accounts
             </Button>
             {mission && (
-              <Button variant="ghost" size="sm" className="w-full justify-start text-[12px] text-muted-foreground" title="Settings for this mission's space" data-testid="open-space-settings" onClick={() => { setOpen(false); openSpaceSettings(mission.repoPath) }}>
+              <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" title="Settings for this mission's space" data-testid="open-space-settings" onClick={() => { setOpen(false); openSpaceSettings(mission.repoPath) }}>
                 <Settings2 /> Space settings
               </Button>
             )}

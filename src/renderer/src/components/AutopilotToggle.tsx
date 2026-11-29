@@ -51,20 +51,20 @@ export function AutopilotToggle({ root }: { root: string }): React.JSX.Element {
 
   return (
     <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3" data-testid="autopilot">
-      <label className="flex items-center gap-2 text-[12px] font-medium leading-snug text-foreground">
+      <label className="flex items-center gap-2 text-sm font-medium leading-snug text-foreground">
         <input
           type="checkbox"
           checked={enabled}
           onChange={(e) => apply({ enabled: e.target.checked })}
-          className="shrink-0 accent-primary"
+          className="size-4 shrink-0 cursor-pointer accent-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           data-testid="autopilot-enabled"
         />
         Autopilot: find new tasks when the queue runs empty
       </label>
-      <p className="text-[11.5px] leading-snug text-muted-foreground">Switches on or off right away; you don't need to press Save.</p>
+      <p className="text-xs leading-snug text-muted-foreground">Switches on or off right away; you don't need to press Save.</p>
       <div className="grid grid-cols-2 gap-2">
         <div className="flex flex-col gap-1">
-          <label htmlFor="autopilot-max-tasks" className="text-[12px] font-medium text-foreground">New tasks per round</label>
+          <label htmlFor="autopilot-max-tasks" className="text-sm font-medium text-foreground">New tasks per round</label>
           <Input
             type="number"
             min={1}
@@ -83,7 +83,7 @@ export function AutopilotToggle({ root }: { root: string }): React.JSX.Element {
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label htmlFor="autopilot-max-empty-rounds" className="text-[12px] font-medium text-foreground">Stop after empty rounds</label>
+          <label htmlFor="autopilot-max-empty-rounds" className="text-sm font-medium text-foreground">Stop after empty rounds</label>
           <Input
             type="number"
             min={1}
@@ -102,10 +102,10 @@ export function AutopilotToggle({ root }: { root: string }): React.JSX.Element {
           />
         </div>
       </div>
-      <p id="autopilot-limits-help" className="text-[11.5px] leading-snug text-muted-foreground">Each round adds up to the first number of tasks (1 to 10). Autopilot stops after the second number of rounds in a row find nothing (1 to 10).</p>
-      <button type="button" className="cursor-pointer text-[11.5px] text-muted-foreground underline hover:text-foreground" onClick={() => openLoopSetup(root)} data-testid="autopilot-setup">Guided loop setup…</button>
+      <p id="autopilot-limits-help" className="text-xs leading-snug text-muted-foreground">Each round adds up to the first number of tasks (1 to 10). Autopilot stops after the second number of rounds in a row find nothing (1 to 10).</p>
+      <button type="button" className="cursor-pointer self-start rounded-sm text-xs text-muted-foreground underline outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openLoopSetup(root)} data-testid="autopilot-setup" title="Open the guided loop setup">Guided loop setup…</button>
       {status && (
-        <p className={cn('text-[11.5px] leading-snug text-muted-foreground', alert && 'text-needs')} data-testid="autopilot-status">
+        <p className={cn('text-xs leading-snug text-muted-foreground', alert && 'text-needs')} data-testid="autopilot-status" role={alert ? 'alert' : 'status'}>
           {status}
         </p>
       )}
