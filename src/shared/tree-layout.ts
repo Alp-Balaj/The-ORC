@@ -45,10 +45,10 @@ export interface Sized extends Placed {
 }
 
 /** Sizes for layoutStacked. Card: coordinator and leads (depth 0 and 1). Row: the slim
- *  one-line node for everything deeper. `trunk`: how far in from a parent's left edge the
+ *  two-line node for everything deeper; rows end flush with the lead card's right edge. `trunk`: how far in from a parent's left edge the
  *  line down into its stacked children runs; `indent` keeps each child's left edge right of
  *  that line, so the elbow (down, then right) never doubles back. */
-export const stackSizes = { cardW: 128, cardH: 46, rowW: 114, rowH: 40, gapX: 14, gapY: 36, rowGap: 6, indent: 14, trunk: 7, stackTop: 10 }
+export const stackSizes = { cardW: 148, cardH: 66, rowH: 40, gapX: 14, gapY: 36, rowGap: 6, indent: 14, trunk: 7, stackTop: 10 }
 
 /** The "stacked graph": depth 0 and 1 (coordinator and leads) are laid out as a tree, side by
  *  side; everything below a lead goes in one vertical column under it, each depth indented a
@@ -71,7 +71,7 @@ export function layoutStacked(nodes: TreeInput[], s = stackSizes): Sized[] {
         if (seen.has(kid)) continue
         seen.add(kid)
         const inset = s.indent * (d - 1)
-        out.set(kid, { id: kid, x: lead.x + inset, y, depth: d, w: Math.max(60, s.rowW + s.indent - inset), h: s.rowH })
+        out.set(kid, { id: kid, x: lead.x + inset, y, depth: d, w: Math.max(60, s.cardW - inset), h: s.rowH })
         y += s.rowH + s.rowGap
         walk(kid, d + 1)
       }
