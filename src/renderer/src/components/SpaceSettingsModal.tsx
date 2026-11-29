@@ -135,15 +135,15 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
             <div className="flex items-start gap-2.5">
               <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Settings2 className="size-3.5" /></div>
               <div>
-                <h2 id="space-settings-title" className="text-[14px] font-semibold">Space settings</h2>
-                <p className="text-[11.5px] leading-snug text-muted-foreground" title={space.root}>{space.root.split(/[\\/]/).filter(Boolean).pop()}</p>
+                <h2 id="space-settings-title" className="text-lg font-semibold">Space settings</h2>
+                <p className="text-xs leading-snug text-muted-foreground" title={space.root}>{space.root.split(/[\\/]/).filter(Boolean).pop()}</p>
               </div>
             </div>
             <Button type="button" variant="ghost" size="icon" onClick={onClose} disabled={saving} title="Close (Esc)" aria-label="Close"><X /></Button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-2">
-            <fieldset disabled={saving} className="min-w-0 space-y-6 border-0 p-0 text-[12px]">
+            <fieldset disabled={saving} className="min-w-0 space-y-6 border-0 p-0 text-sm">
               <Section title="Commands" description="Shell commands The ORC runs in this repo. Both are optional.">
                 <Field id="ss-run" label="Run command" optional hint="What the Run app button runs, inside a mission's integration branch.">
                   <Input id="ss-run" autoFocus value={run} onChange={(e) => setRun(e.target.value)} placeholder="e.g. pnpm install && pnpm dev" data-testid="run-command" />
@@ -152,7 +152,7 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                   <div className="flex items-center gap-1.5">
                     <Input id="ss-gate" value={gate} onChange={(e) => setGate(e.target.value)} placeholder={suggested ?? 'e.g. pnpm test'} data-testid="gate-command" />
                     {suggested && !gate && (
-                      <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 px-2 font-mono text-[11px]" onClick={() => setGate(suggested)} title="Fills the field; Save to keep it">
+                      <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 px-2 font-mono text-xs" onClick={() => setGate(suggested)} title="Fills the field; Save to keep it">
                         Use {suggested}
                       </Button>
                     )}
@@ -175,11 +175,11 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                   <Input id="ss-idle" type="number" inputMode="numeric" min={0} max={1440} value={idleStop} onChange={(e) => setIdleStop(e.target.value)} aria-invalid={!!errors.idleStop} aria-describedby={errors.idleStop ? 'ss-idle-error' : undefined} data-testid="idle-stop-minutes" />
                 </Field>
                 </div>
-                <label className="flex cursor-pointer items-start gap-2 text-[12px] font-medium leading-snug text-foreground">
-                  <input type="checkbox" checked={autoInt} onChange={(e) => setAutoInt(e.target.checked)} className="mt-0.5 accent-primary" data-testid="auto-integrate" />
+                <label className="flex cursor-pointer items-start gap-2 text-sm font-medium leading-snug text-foreground">
+                  <input type="checkbox" checked={autoInt} onChange={(e) => setAutoInt(e.target.checked)} className="mt-0.5 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="auto-integrate" />
                   <span>
                     Auto-integrate verified queue missions
-                    <span className="block text-[11.5px] font-normal text-muted-foreground">When off, a verified mission stays put until you press Integrate (or the coordinator integrates it).</span>
+                    <span className="block text-xs font-normal text-muted-foreground">When off, a verified mission stays put until you press Integrate (or the coordinator integrates it).</span>
                   </span>
                 </label>
                 <AutopilotToggle root={space.root} />
@@ -193,14 +193,14 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                 <Field id="ss-records" label="Mission records folder" optional hint="Leave empty to keep records in The ORC's own data folder.">
                   <Input id="ss-records" value={records} onChange={(e) => setRecords(e.target.value)} placeholder={space.recordsDir ? '' : space.recordsPath} title={`Now: ${space.recordsPath}`} data-testid="records-dir" />
                 </Field>
-                <p className="text-[11.5px] leading-snug text-muted-foreground">
-                  Currently <span className="break-all font-mono text-foreground">{space.recordsPath}</span>
+                <p className="text-xs leading-snug text-muted-foreground">
+                  Currently <span className="break-all font-mono text-foreground" title={space.recordsPath}>{space.recordsPath}</span>
                 </p>
               </Section>
 
               <Section title="Notifications" description="Applies to this space only.">
-                <label className="flex cursor-pointer items-start gap-2 text-[12px] font-medium leading-snug text-foreground">
-                  <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="mt-0.5 accent-primary" data-testid="notifications-enabled" />
+                <label className="flex cursor-pointer items-start gap-2 text-sm font-medium leading-snug text-foreground">
+                  <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="mt-0.5 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="notifications-enabled" />
                   Notify me on the desktop when an agent needs me, finishes or exits
                 </label>
               </Section>
@@ -208,16 +208,16 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
           </div>
 
           <div className="border-t px-4 py-2.5">
-            {error && <div role="alert" data-testid="space-settings-error" className="mb-2 rounded-md border border-destructive/40 px-2.5 py-1.5 text-[12px] text-destructive">Couldn't save: {error}</div>}
+            {error && <div role="alert" data-testid="space-settings-error" className="mb-2 rounded-md border border-destructive/40 px-2.5 py-1.5 text-sm text-destructive">Couldn't save: {error}</div>}
             {confirming ? (
               <div role="alertdialog" aria-labelledby="disconnect-title" data-testid="disconnect-confirm" className="space-y-2">
                 <div>
-                  <h3 id="disconnect-title" className="text-[12.5px] font-semibold">Disconnect {name}?</h3>
-                  <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">
+                  <h3 id="disconnect-title" className="text-sm font-semibold">Disconnect {name}?</h3>
+                  <p className="mt-1 text-xs leading-snug text-muted-foreground">
                     The ORC forgets this repo, its settings and its stopped missions. Your files, branches and worktrees on disk are not touched, and you can connect the repo again any time.
                   </p>
                 </div>
-                {disconnectError && <div role="alert" data-testid="disconnect-error" className="rounded-md border border-destructive/40 px-2.5 py-1.5 text-[12px] text-destructive">Couldn't disconnect: {disconnectError}</div>}
+                {disconnectError && <div role="alert" data-testid="disconnect-error" className="rounded-md border border-destructive/40 px-2.5 py-1.5 text-sm text-destructive">Couldn't disconnect: {disconnectError}</div>}
                 <div className="flex justify-end gap-1.5">
                   <Button type="button" size="sm" variant="ghost" className="h-7 text-muted-foreground hover:text-foreground" onClick={() => { setConfirming(false); setDisconnectError(null) }} disabled={disconnecting}>Keep repo</Button>
                   <Button type="button" size="sm" variant="destructive" className="h-7" onClick={() => void disconnect()} disabled={disconnecting} data-testid="disconnect-confirm-button">{disconnecting ? 'Disconnecting…' : 'Disconnect repo'}</Button>
@@ -225,10 +225,10 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
               </div>
             ) : (
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" variant="ghost-destructive" className="h-7 px-2 text-[12px]" onClick={() => setConfirming(true)} disabled={saving} data-testid="space-disconnect">
+              <Button type="button" size="sm" variant="ghost-destructive" className="h-7 px-2 text-sm" onClick={() => setConfirming(true)} disabled={saving} data-testid="space-disconnect">
                 Disconnect repo
               </Button>
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground" onClick={onRerunOnboarding} disabled={saving} title="Walk through the setup checks again (keeps the space enrolled until you save)" data-testid="space-rerun-onboarding">
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-sm text-muted-foreground hover:text-foreground" onClick={onRerunOnboarding} disabled={saving} title="Walk through the setup checks again (keeps the space enrolled until you save)" data-testid="space-rerun-onboarding">
                 Re-run onboarding
               </Button>
               <div className="ml-auto flex gap-1.5">

@@ -35,12 +35,12 @@ const numberError = (value: string, min: number, max: number): string | undefine
 function Step({ n, title, hint, htmlFor, error, children }: { n: number; title: string; hint: string; htmlFor?: string; error?: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <section className="flex gap-3">
-      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border text-[11px] tabular-nums text-muted-foreground">{n}</span>
+      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border text-xs tabular-nums text-muted-foreground">{n}</span>
       <div className="min-w-0 flex-1 space-y-1.5">
-        <h3 className="text-[12.5px] font-medium text-foreground"><label htmlFor={htmlFor}>{title}</label></h3>
-        <p className="text-[11.5px] leading-snug text-muted-foreground">{hint}</p>
+        <h3 className="text-sm font-medium text-foreground"><label htmlFor={htmlFor}>{title}</label></h3>
+        <p className="text-xs leading-snug text-muted-foreground">{hint}</p>
         {children}
-        {error && <p id={`${htmlFor}-error`} role="alert" className="text-[11.5px] leading-snug text-destructive">{error}</p>}
+        {error && <p id={`${htmlFor}-error`} role="alert" className="text-xs leading-snug text-destructive">{error}</p>}
       </div>
     </section>
   )
@@ -48,11 +48,11 @@ function Step({ n, title, hint, htmlFor, error, children }: { n: number; title: 
 
 function Check({ ok, label, detail }: { ok: boolean; label: string; detail: string }): React.JSX.Element {
   return (
-    <li className="flex items-start gap-2 text-[12px]" data-ok={ok}>
+    <li className="flex items-start gap-2 text-sm" data-ok={ok}>
       {ok ? <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-working" /> : <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-needs" />}
       <span className="min-w-0">
         <span className="text-foreground">{label}</span>
-        <span className="block text-[11.5px] leading-snug text-muted-foreground">{detail}</span>
+        <span className="block text-xs leading-snug text-muted-foreground">{detail}</span>
       </span>
     </li>
   )
@@ -68,6 +68,14 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
   const [maxTasks, setMaxTasks] = useState('5')
   const [maxEmpty, setMaxEmpty] = useState('2')
   const [threshold, setThreshold] = useState(String(space.usageThreshold))
+  // Read before the autofocused control takes focus, so closing hands focus back to the opener.
+  const [returnFocus] = useState(() => document.activeElement)
+
+  useEffect(() => {
+    return () => {
+      if (returnFocus instanceof HTMLElement) returnFocus.focus()
+    }
+  }, [returnFocus])
 
   useEffect(() => {
     const pick = (all: AutopilotView[]): void => {
@@ -140,45 +148,45 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
           <div className="flex items-start gap-2.5">
             <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Repeat className="size-3.5" /></div>
             <div>
-              <h2 className="text-[14px] font-semibold">Loop setup</h2>
-              <p className="text-[11.5px] leading-snug text-muted-foreground">Adds new tasks to {space.root.split('/').filter(Boolean).pop()} when its queue runs out.</p>
+              <h2 className="text-lg font-semibold">Loop setup</h2>
+              <p className="text-xs leading-snug text-muted-foreground">Adds new tasks to <span title={space.root}>{space.root.split(/[\\/]/).filter(Boolean).pop()}</span> when its queue runs out.</p>
             </div>
           </div>
           <Button variant="ghost" size="icon" onClick={onClose} title="Close (Esc)" aria-label="Close"><X /></Button>
         </div>
 
         {!loaded ? (
-          <div role="status" className="px-4 pb-6 pt-2 text-[12px] text-muted-foreground" data-testid="loop-loading">Loading loop status…</div>
+          <div role="status" className="px-4 pb-6 pt-2 text-sm text-muted-foreground" data-testid="loop-loading">Loading loop status…</div>
         ) : (
           <div className="space-y-4 overflow-y-auto px-4 pb-4">
-            <p className="text-[12px] leading-relaxed text-muted-foreground">
+            <p className="text-sm leading-relaxed text-muted-foreground">
               When this space's queue runs out of tasks, a cheap read-only Claude session reads the repo and adds new ones, then the queue starts again. It repeats until it finds nothing new, the plan budget runs low, or you turn it off.
             </p>
 
             <div className={cn('rounded-lg border p-2.5', st.tone === 'warn' && 'border-needs/40')} data-testid="loop-status" data-state={state}>
               <div className="flex items-center justify-between gap-2">
-                <span className={cn('flex items-center gap-1.5 text-[12.5px] font-medium', st.tone === 'warn' ? 'text-needs' : st.tone === 'ok' ? 'text-working' : 'text-muted-foreground')}>
+                <span className={cn('flex items-center gap-1.5 text-sm font-medium', st.tone === 'warn' ? 'text-needs' : st.tone === 'ok' ? 'text-working' : 'text-muted-foreground')}>
                   {st.tone === 'idle' ? <CircleDashed className="size-3.5" /> : st.tone === 'warn' ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
                   {st.label}
                 </span>
-                {entry && enabled && <span className="text-[11px] tabular-nums text-faint">round {entry.round} · {entry.emptyRounds} empty</span>}
+                {entry && enabled && <span className="text-xs tabular-nums text-faint">round {entry.round} · {entry.emptyRounds} empty</span>}
               </div>
-              {entry?.status && <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground" data-testid="loop-last-result">{entry.status}</p>}
-              {state === 'usage' && <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">Resumes on its own once usage drops under {space.usageThreshold}%, usually when the 5-hour window resets.</p>}
+              {entry?.status && <p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid="loop-last-result">{entry.status}</p>}
+              {state === 'usage' && <p className="mt-1 text-xs leading-snug text-muted-foreground">Resumes on its own once usage drops under {space.usageThreshold}%, usually when the 5-hour window resets.</p>}
               {state === 'stopped' && (
                 <div className="mt-1.5 flex items-center gap-2">
-                  <p className="flex-1 text-[11.5px] leading-snug text-muted-foreground">The loop gave up so it doesn't burn usage on nothing. Add tasks yourself or restart it.</p>
+                  <p className="flex-1 text-xs leading-snug text-muted-foreground">The loop gave up so it doesn't burn usage on nothing. Add tasks yourself or restart it.</p>
                   <Button size="sm" variant="outline" className="h-7 shrink-0" data-testid="loop-restart" onClick={() => void apply({ enabled: false }).then(() => apply({ enabled: true }))}>Restart loop</Button>
                 </div>
               )}
-              {!entry && <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">The loop hasn't run in this space yet. It starts off; nothing happens until you turn it on.</p>}
+              {!entry && <p className="mt-1 text-xs leading-snug text-muted-foreground">The loop hasn't run in this space yet. It starts off; nothing happens until you turn it on.</p>}
             </div>
 
-            {error && <div role="alert" className="rounded-md border border-destructive/40 px-2.5 py-1.5 text-[12px] text-destructive" data-testid="loop-error">Couldn't save: {error}</div>}
+            {error && <div role="alert" className="rounded-md border border-destructive/40 px-2.5 py-1.5 text-sm text-destructive" data-testid="loop-error">Something went wrong: {error}</div>}
 
             <Step n={1} title="Turn it on" hint="Per space, off by default. Turning it off and on again also clears a stopped loop.">
-              <label className="flex cursor-pointer items-center gap-2 text-[12px] text-foreground">
-                <input type="checkbox" autoFocus checked={enabled} onChange={(e) => void apply({ enabled: e.target.checked })} className="accent-primary" data-testid="loop-enabled" />
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                <input type="checkbox" autoFocus checked={enabled} onChange={(e) => void apply({ enabled: e.target.checked })} className="accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="loop-enabled" />
                 Keep this space's queue filled
               </label>
             </Step>
@@ -196,12 +204,12 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
               <div className="flex items-center gap-2">
                 <Input id="loop-threshold" type="number" min={1} max={100} placeholder="90" className="w-24" value={threshold} onChange={(e) => setThreshold(e.target.value)} onKeyDown={commitOnEnter} onBlur={saveThreshold}
                   aria-invalid={!!numberError(threshold, 1, 100)} aria-describedby="loop-threshold-error" data-testid="loop-threshold" />
-                <span className="text-[11.5px] text-muted-foreground">{limitsKnown ? `Now at ${Math.round(top)}%` : 'Current usage not known yet'}</span>
+                <span className="text-xs text-muted-foreground">{limitsKnown ? `Now at ${Math.round(top)}%` : 'Current usage not known yet'}</span>
               </div>
             </Step>
 
             <div className="space-y-1.5 border-t pt-3">
-              <h3 className="text-[12.5px] font-medium">Ready?</h3>
+              <h3 className="text-sm font-medium">Ready?</h3>
               <ul className="space-y-1.5" data-testid="loop-readiness">
                 <Check ok={open > 0 || !!queue?.running || items.length === 0} label="Queue" detail={items.length === 0 ? 'Empty: the first round will fill it and start it.' : `${open} open task${open === 1 ? '' : 's'}${queue?.running ? ', running' : queue?.pausedReason ? `, paused: ${queue.pausedReason}` : ''}. The loop waits until none are left.`} />
                 <Check ok={mode !== 'manual'} label={`Permission mode: ${modeLabel}`} detail={mode === 'manual' ? 'Every tool call waits for you, so unattended rounds will stall. Pick a mode in the queue.' : 'Discovery uses this mode (read-only tools), and so do the missions it queues.'} />
@@ -211,7 +219,7 @@ export function LoopSetupDialog({ space, queue, onClose }: { space: SpaceView; q
           </div>
         )}
         <div className="flex items-center justify-between gap-3 border-t px-4 py-2.5">
-          <span className="text-[11.5px] text-muted-foreground">Changes save as you make them.</span>
+          <span className="text-xs text-muted-foreground">Changes save as you make them.</span>
           <Button size="sm" className="h-7" onClick={onClose}>Done</Button>
         </div>
       </div>
