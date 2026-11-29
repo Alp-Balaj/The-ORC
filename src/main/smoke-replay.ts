@@ -175,6 +175,9 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
   await sleep(600)
   await shot('replay-waiting')
+  const reset = Math.floor(Date.now() / 1000) + 7200
+  missions.statusLine?.({ rate_limits: { five_hour: { used_percentage: 42, resets_at: reset }, seven_day: { used_percentage: 83, resets_at: reset + 86400 } } })
+  await sleep(2500)
   await js(`document.querySelector('[data-testid=space-select]')?.click()`)
   await sleep(800)
   check('repo dashboard opens with main session and needs-you items', (await count('[data-testid=repo-dashboard]')) === 1 && (await count('[data-testid=dash-main]')) === 1 && (await count('[data-testid=dash-wait-item]')) > 0, String(await count('[data-testid=dash-wait-item]')))
