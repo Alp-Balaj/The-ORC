@@ -1,0 +1,2 @@
+# fix/ready-hold
+Coordinator-only orc MCP tool `set_ready {ready, reason?}`. `ready:false` sets `Mission.readyHold {reason, at}` (persisted, on MissionView); `ready:true` clears it. `missionReady()` (renderer/lib/ready.ts) returns false while held. A successful integration (`integratedOk`) clears the hold; otherwise it stays until the coordinator clears it. Registered in control-server.ts, allowed in claude-launch.ts, mentioned in the coordinator prompt. No UI for the reason (kept minimal).

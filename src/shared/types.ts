@@ -128,6 +128,8 @@ export interface MissionView {
   mergedToMain: { commit: string; at: number } | null
   /** Integrated into the repo's ORC branch: at which commit there, from which integration commit
    *  (newer work merged into the mission since is not on the ORC branch yet). */
+  /** Coordinator's hold on "ready to integrate" (more requests are coming), or null. */
+  readyHold: { reason: string | null; at: number } | null
   integrated: IntegratedView | null
   /** The last integration into the ORC branch that failed (a conflict), until one succeeds. */
   integrateError: { message: string; files: string[]; at: number } | null
