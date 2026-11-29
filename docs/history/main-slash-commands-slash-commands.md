@@ -7,3 +7,5 @@ The coordinator check is still name-based (unchanged).
 
 Applies only to newly launched or resumed main sessions (flags are fixed at process start): an already-running
 main session needs a relaunch/resume to get `/rc`.
+
+Tests: `tests/free.sh` typecheck passes; its unit-test step fails with `h.roleOf is not a function`. That failure is already on main: `src/main/control-server.ts:90` calls `h.roleOf`, and `tests/control-server.smoke.ts` has no `roleOf` mock. Not caused by this change; smoke test left untouched (out of scope).
