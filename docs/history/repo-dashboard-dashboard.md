@@ -10,3 +10,5 @@ No new IPC. Replay: `smoke-replay.ts` clicks the space row and shoots `replay-re
 (run with `ORC_SMOKE_SCENARIO=replay`; plain `ORC_SMOKE_OUT` writes no screenshots).
 Not done: autopilot state, `onOpenAgent` (items open the mission, not the agent).
 Mobbin refs: incident.io https://mobbin.com/screens/17699f90-0868-4eef-bdb6-1ce8830b7df1
+
+Owner decision: no plan-usage bars on the dashboard (the top bar and sidebar show usage). The replay keeps its fake-usage injection because those two still show it.
