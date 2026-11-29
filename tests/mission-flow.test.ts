@@ -97,7 +97,7 @@ const hook = (m: Missions, t: string, e: Record<string, unknown>) => m.hookEvent
   ok('no check is the default', m.views().find((x) => x.id === next)!.gating === 'none')
   const launched = launchedArgs.at(-1) ?? []
   const settingsArg = launched[launched.indexOf('--settings') + 1] ?? ''
-  ok('a new coordinator is told about earlier mission records', (launched[launched.indexOf('--append-system-prompt') + 1] ?? '').includes(join(recordsDir, notes[0] ?? '?')))
+  ok('a new coordinator is told about earlier mission records', (launched[launched.indexOf('--append-system-prompt') + 1] ?? '').includes(recordsDir) && (launched[launched.indexOf('--append-system-prompt') + 1] ?? '').includes(JSON.stringify(notes[0] ?? '?')))
   ok('…and may read the records folder', settingsArg.includes(`Read(/${recordsDir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_x, d) => '/' + d.toLowerCase())}/**)`), settingsArg.slice(0, 200))
   m.stopMission(next)
 }
