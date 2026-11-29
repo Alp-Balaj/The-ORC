@@ -5,6 +5,7 @@ import { Check, ChevronRight, Circle, CircleDashed, Crown, Hourglass, LoaderCirc
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
 import { layoutStacked, leadColumns, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
+import { IntegratedBadge, useIntegratedFor } from './IntegratedBadge'
 import { StatusDot, statusLabel } from './AgentCard'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
@@ -71,6 +72,7 @@ const labelColor: Record<AgentView['status'], string> = {
 
 function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element {
   const a = data.agent
+  const integrated = useIntegratedFor(a.name)
   const far = useStore((s) => s.transform[2] < SemanticZoom)
   observeStatus(a.name, a.status)
   const [rect, setRect] = useState<DOMRect | null>(null)
@@ -162,7 +164,8 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           ? <StatusGlyph status={shown} crashed={crashed} className="size-3.5" />
           : <StatusDot status={shown} crashed={crashed} />}
         <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? middle(data.label, FarCardChars) : middle(data.label, CardChars)}</span>
-        {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn('ml-auto shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
+        {a.role === 'coordinator' && integrated && <IntegratedBadge state={integrated} className="ml-auto" />}
+        {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn(integrated ? '' : 'ml-auto', 'shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
         {data.collapse && !far && (
           <button
             type="button"

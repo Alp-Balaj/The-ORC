@@ -126,6 +126,19 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(1200)
   await shot('replay-mission-1')
   await checkFills('mission selected')
+  // Integration badge: m1 integrated and up to date, m2 integrated then changed again, m3 not integrated.
+  // Faked on the internal missions (no real git); undone right after the shots.
+  const fake = (id: string, state: 'ok' | 'changed' | null): void => {
+    const mm = (missions as unknown as { missions: Map<string, { integrated: MissionView['integrated']; integrationCommit: string | null }> }).missions.get(id)!
+    mm.integrationCommit = 'cafe0000'
+    mm.integrated = state ? { commit: 'a1b2c3d4e5f6', at: Date.now(), integrationCommit: state === 'ok' ? 'cafe0000' : 'beef1111' } : null
+  }
+  fake(m1, 'ok')
+  fake(m2, 'changed')
+  ;(missions as unknown as { emit(): void }).emit()
+  await sleep(1200)
+  await shot('replay-integrated-sidebar-and-tree')
+  check('sidebar shows integrated and changed-since badges', (await js<string>(`[...document.querySelectorAll('[data-testid=mission] [data-testid=integrated-badge]')].map(e => e.getAttribute('data-integrated')).sort().join()`)) === 'changed,yes')
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(800)
   await shot('replay-main-selected')
@@ -418,6 +431,9 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(800)
   check('showing a folded coordinator brings its workers back', await mainNode(testsM1))
   await shot('replay-main-tree')
+  fake(m1, null)
+  ;(missions as unknown as { emit(): void }).emit()
+  fake(m2, null)
   check('a running coordinator with no workers says so', await js<boolean>(`!!document.querySelector('[data-testid=tree] [data-agent=${JSON.stringify(sessionName(m2, 'coordinator'))}] [data-testid=no-workers]')`))
   await js(`document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(testsM1)}]')?.click()`)
   await sleep(800)
