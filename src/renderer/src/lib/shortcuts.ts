@@ -8,6 +8,8 @@ export const isMac: boolean =
 export type ShortcutId =
   | 'nextMission'
   | 'prevMission'
+  | 'nextSpace'
+  | 'prevSpace'
   | 'missionN'
   | 'nextAgent'
   | 'prevAgent'
@@ -41,8 +43,10 @@ const a = (keys: string): Binding => ({ keys, scope: 'app' })
 
 export const SHORTCUTS: Shortcut[] = [
   // Ctrl on macOS too: Cmd+Tab is the OS app switcher.
-  { id: 'nextMission', label: 'Next mission', group: 'Missions', bindings: [g('Ctrl+Tab')] },
-  { id: 'prevMission', label: 'Previous mission', group: 'Missions', bindings: [g('Ctrl+Shift+Tab')] },
+  { id: 'nextMission', label: 'Next session in this space (main session, then its missions)', group: 'Missions', bindings: [g('Ctrl+Tab')] },
+  { id: 'prevMission', label: 'Previous session in this space', group: 'Missions', bindings: [g('Ctrl+Shift+Tab')] },
+  { id: 'nextSpace', label: 'Next space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowDown')] },
+  { id: 'prevSpace', label: 'Previous space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowUp')] },
   { id: 'missionN', label: 'Jump to mission 1–9 (9 is the last)', group: 'Missions', bindings: [g('Mod+Digit')] },
   { id: 'newMission', label: 'New mission', group: 'Missions', bindings: [g('Mod+Shift+N'), a('Mod+N')] },
   { id: 'integrate', label: 'Integrate this mission (open the Integrate screen)', group: 'Missions', bindings: [g('Mod+Shift+G')] },
@@ -178,7 +182,7 @@ export function emitShortcut(id: ShortcutId, arg?: number): void {
   for (const cb of [...listeners]) cb(id, arg)
 }
 
-const REPEATABLE = new Set<ShortcutId>(['nextMission', 'prevMission', 'nextAgent', 'prevAgent'])
+const REPEATABLE = new Set<ShortcutId>(['nextMission', 'prevMission', 'nextSpace', 'prevSpace', 'nextAgent', 'prevAgent'])
 
 function whereOf(target: EventTarget | null): 'terminal' | 'input' | 'app' {
   if (!(target instanceof Element)) return 'app'

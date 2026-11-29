@@ -339,22 +339,32 @@ export function App(): React.JSX.Element {
   // Shortcut handlers read this render's state through a ref, so they never see stale state.
   const onKey = (id: ShortcutId, arg?: number): void => {
     switch (id) {
+      case 'nextSpace':
+      case 'prevSpace': {
+        if (roots.length === 0) return
+        const cur = currentRoot ? roots.indexOf(currentRoot) : -1
+        const step = id === 'nextSpace' ? 1 : -1
+        selectMain(roots[cur < 0 ? 0 : (cur + step + roots.length) % roots.length])
+        focusActiveTerminal()
+        return
+      }
       case 'nextMission':
-      case 'prevMission':
+      case 'prevMission': {
+        // Sidebar order inside the current space: its main session, then its missions.
+        if (!currentRoot) return
+        const list = ['main', ...sortMissions(missions.filter((m) => m.repoPath === currentRoot), getMissionSort()).map((m) => m.id)]
+        const cur = mainRoot === currentRoot ? 0 : dashRoot || !mission ? -1 : list.indexOf(mission.id)
+        const step = id === 'nextMission' ? 1 : -1
+        const t = list[cur < 0 ? 0 : (cur + step + list.length) % list.length]
+        if (t === 'main') selectMain(currentRoot)
+        else selectMission(t)
+        focusActiveTerminal()
+        return
+      }
       case 'missionN': {
-        // Same order as the sidebar (it sorts each space by the saved sort), so next = down the list.
-        const sort = getMissionSort()
-        const ordered = roots.flatMap((root) => sortMissions(missions.filter((m) => m.repoPath === root), sort))
-        if (ordered.length === 0) return
-        const cur = mission ? ordered.findIndex((m) => m.id === mission.id) : -1
-        let i: number
-        if (id === 'missionN') {
-          i = arg === 9 ? ordered.length - 1 : (arg ?? 1) - 1
-          if (i >= ordered.length) return
-        } else {
-          const step = id === 'nextMission' ? 1 : -1
-          i = cur < 0 ? 0 : (cur + step + ordered.length) % ordered.length
-        }
+        const ordered = roots.flatMap((root) => sortMissions(missions.filter((m) => m.repoPath === root), getMissionSort()))
+        const i = arg === 9 ? ordered.length - 1 : (arg ?? 1) - 1
+        if (i < 0 || i >= ordered.length) return
         selectMission(ordered[i].id)
         focusActiveTerminal()
         return
@@ -711,15 +721,12 @@ export function App(): React.JSX.Element {
         missions={missions}
         appRun={appRun}
         selectedMission={mainSelected || dashRoot ? null : mission?.id ?? null}
-        selectedTerminal={mainSelected || dashRoot ? null : agent?.terminalId ?? null}
         mains={mains}
         mainRoot={mainRoot}
         dashRoot={dashRoot}
         onSelectRepo={selectRepo}
         onSelectMain={selectMain}
         onSelectMission={selectMission}
-        onSelectAgent={selectAgent}
-        onReview={(name) => setView({ review: name })}
       />}
 
       {/* Terminal */}
