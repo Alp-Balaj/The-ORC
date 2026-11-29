@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { getResolvedTheme } from './lib/theme'
 import { onBackgroundChange, terminalBackground } from './lib/background'
 import { matchShortcut } from './lib/shortcuts'
@@ -102,6 +103,7 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    term.loadAddon(new WebLinksAddon((_e, uri) => void window.orc.openExternal(uri)))
     const el = ref.current!
     term.open(el)
     // The replay selects text through this to test copying.
