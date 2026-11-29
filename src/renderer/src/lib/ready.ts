@@ -4,6 +4,7 @@ import type { MissionView } from '../../../shared/types'
  *  nothing is waiting on a review/conflict, no agent is still active, and the gate and Verifier
  *  are not mid-run. Nothing merged into main yet, and at least one worker merged. */
 export function missionReady(m: MissionView): boolean {
+  if (m.readyHold) return false
   if (m.mergedToMain || m.merged.length === 0) return false
   if (m.integrated && m.integrated.integrationCommit === m.integrationCommit) return false
   const workers = m.agents.filter((a) => a.role === 'worker')

@@ -252,6 +252,7 @@ const control = new ControlServer({
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c) => missions.integrateMission(c),
+  setReady: (c, r, why) => missions.setReady(c, r, why),
   searchHistory: (c, query, limit) => {
     const main = mainByTerminal(c)
     if (main) return historyIdx().search({ recordsDir: spaces.recordsPath(main.repoPath), repoRoot: main.repoPath, query, limit: limit ?? undefined })
