@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Check, Compass, GitBranch, Play } from 'lucide-react'
-import { shownAgents, type MainSessionView, type MissionView, type PlanUsageView, type PlanUsageWindow, type QueueItem, type QueueView, type SpaceView } from '../../../shared/types'
+import { shownAgents, type MainSessionView, type MissionView, type QueueItem, type QueueView, type SpaceView } from '../../../shared/types'
 import { agentTier, missionAttention, tierBg, type Tier } from '../lib/attention'
 import { ago, cn, formatTokens } from '../lib/utils'
 import { StatusDot, statusLabel } from './AgentCard'
@@ -32,18 +32,6 @@ function waitingItems(ms: MissionView[]): WaitItem[] {
   return out.sort((a, b) => rank[a.tier] - rank[b.tier] || b.at - a.at)
 }
 
-function UsageBar({ label, w }: { label: string; w: PlanUsageWindow | null }): React.JSX.Element | null {
-  if (!w) return null
-  const pct = Math.max(0, Math.min(100, Math.round(w.usedPercentage)))
-  return (
-    <div className="flex items-center gap-2 text-[11px] text-muted-foreground" title={w.resetsAt ? `Resets ${new Date(w.resetsAt).toLocaleString()}` : undefined}>
-      <span className="w-6">{label}</span>
-      <span className="h-1 w-16 overflow-hidden rounded-full bg-muted"><span className={cn('block h-full rounded-full', pct >= 80 ? 'bg-needs' : 'bg-primary')} style={{ width: `${pct}%` }} /></span>
-      <span className="w-8 text-right tabular-nums">{pct}%</span>
-    </div>
-  )
-}
-
 /** One repo's overview, in priority order: main session, what waits on you, missions, backlog, activity. */
 export function RepoDashboard({ root, space, missions, main, onOpenMission, onOpenMain }: {
   root: string
@@ -55,7 +43,6 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
 }): React.JSX.Element {
   const [queue, setQueue] = useState<QueueView | null>(null)
   const [queueState, setQueueState] = useState<'loading' | 'ok' | 'error'>('loading')
-  const [usage, setUsage] = useState<PlanUsageView | null>(null)
   useEffect(() => {
     let live = true
     setQueueState('loading')
@@ -64,12 +51,9 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
       () => { if (live) setQueueState('error') }
     )
     const off = window.orc.onQueues((qs) => setQueue(qs.find((q) => q.root === root) ?? null))
-    void window.orc.planUsage().then((u) => { if (live) setUsage(u) }, () => undefined)
-    const offU = window.orc.onPlanUsage((u) => setUsage(u))
     return () => {
       live = false
       off()
-      offU()
     }
   }, [root])
 
@@ -119,17 +103,11 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="repo-dashboard">
       <div className="mx-auto w-full max-w-3xl px-6 py-6">
-        <header className="flex min-h-14 flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-5">
+        <header className="pb-5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold tracking-tight">{name}</h2>
             <p className="mt-0.5 truncate font-mono text-[11px] text-faint" title={root}>{root}</p>
           </div>
-          {usage && (usage.fiveHour || usage.sevenDay) && (
-            <div className="min-h-9 shrink-0 space-y-1" data-testid="dash-usage">
-              <UsageBar label="5h" w={usage.fiveHour} />
-              <UsageBar label="7d" w={usage.sevenDay} />
-            </div>
-          )}
         </header>
 
         {/* Main session: the owner's entry point. */}
