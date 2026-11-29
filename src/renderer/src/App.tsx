@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CircleCheck, GitMerge, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
+import { AlertTriangle, CircleCheck, GitMerge, Loader2, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
 import { isMainSessionTerminal, missionFailure, shownAgents, type AgentView, type AppRunView, type MainSessionView, type MissionView, type SpaceView } from '../../shared/types'
 import { CommandPalette } from './components/CommandPalette'
 import { Banner } from './components/Banner'
@@ -98,6 +98,8 @@ export function App(): React.JSX.Element {
   // The app being built, running from one mission's integration branch (one at a time).
   const [appRun, setAppRun] = useState<AppRunView | null>(null)
   const [appBusy, setAppBusy] = useState(false)
+  // Why the last start failed (IPC rejected); cleared on the next start.
+  const [appError, setAppError] = useState<string | null>(null)
   const [, tick] = useState(0)
   // A failed action (IPC rejected) shows here instead of disappearing into the console.
   const [actionError, setActionError] = useState<string | null>(null)
@@ -287,16 +289,22 @@ export function App(): React.JSX.Element {
   const space = mission ? spaces.find((s) => s.root === mission.repoPath) : undefined
   const missionApp = appRun && mission && appRun.missionId === mission.id ? appRun : null
   const runApp = (): void => {
-    if (!mission) return
+    if (!mission || appBusy) return
     setAppBusy(true)
-    void window.orc.runApp(mission.id).then(() => setView('app')).finally(() => setAppBusy(false))
+    setAppError(null)
+    // The app view shows the starting panel (or the failure) until the app's terminal exists.
+    setView('app')
+    window.orc
+      .runApp(mission.id)
+      .catch((err: unknown) => setAppError(String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+      .finally(() => setAppBusy(false))
   }
   const stopApp = (): void => {
     setAppBusy(true)
     void window.orc.stopApp().finally(() => setAppBusy(false))
   }
   const runTitle = !space?.runCommand
-    ? 'Set a run command for this space first (the gear next to the space)'
+    ? 'No run command set. Open Space settings (the gear beside this repo in the sidebar) and enter one under Run command.'
     : appRun?.status === 'running' && appRun.missionId !== mission?.id
       ? `Stops ${appRun.missionName}'s app, then runs "${space.runCommand}" from this mission's integration branch`
       : `Runs "${space.runCommand}" from this mission's integration branch`
@@ -755,6 +763,14 @@ export function App(): React.JSX.Element {
         )}
         {/* Under the header; keep below the failure banner when both show. */}
         {actionError && <Banner text={`Action failed: ${actionError}`} testId="action-error" onDismiss={() => setActionError(null)} />}
+        {appError && mission && !mainSelected && !dashRoot && (
+          <Banner
+            text={`Couldn't start the app: ${appError}`}
+            testId="app-error"
+            onDismiss={() => setAppError(null)}
+            action={{ label: 'Retry', onClick: runApp, testId: 'app-error-retry' }}
+          />
+        )}
         {!mainSelected && !dashRoot && mission && <SplitPanel mission={mission} />}
         {dashRoot ? (
           <RepoDashboard
@@ -803,6 +819,27 @@ export function App(): React.JSX.Element {
               setMergeNotice(`Merged the ORC branch into ${mission.mainBranch}; cleared ${n} mission${n === 1 ? '' : 's'}`)
             }}
           />
+        ) : mission && view === 'app' && !missionApp && (appBusy || appError) ? (
+          appBusy ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="app-starting" role="status">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              <div className="text-sm font-medium">Starting the app…</div>
+              {space?.runCommand && <code className="max-w-full truncate rounded-md border bg-card px-2 py-1 font-mono text-xs text-muted-foreground" title={space.runCommand}>{space.runCommand}</code>}
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 items-center justify-center p-8" data-testid="app-failed">
+              <div className="w-full max-w-lg min-w-0 rounded-lg border border-destructive/50 bg-destructive/5 p-4">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <AlertTriangle className="size-4 shrink-0 text-destructive" />
+                  Couldn&apos;t start the app
+                </div>
+                <pre className="mt-3 max-h-48 overflow-auto rounded-md border bg-card p-3 font-mono text-xs whitespace-pre-wrap break-words text-foreground">{appError}</pre>
+                <Button size="sm" className="mt-3" data-testid="app-retry" onClick={runApp}>
+                  <RotateCcw /> Retry
+                </Button>
+              </div>
+            </div>
+          )
         ) : view === 'app' && missionApp ? (
           <>
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="app-head">
@@ -821,6 +858,12 @@ export function App(): React.JSX.Element {
           </>
         ) : mission && typeof view === 'object' ? (
           <ReviewScreen mission={mission} agent={view.review} onBack={() => setView('terminal')} />
+        ) : agent?.role === 'coordinator' && agent.status === 'starting' ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="coordinator-starting" role="status">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            <div className="text-sm font-medium">Starting the coordinator…</div>
+            <code className="max-w-full truncate rounded-md border bg-card px-2 py-1 font-mono text-xs text-muted-foreground" title={agent.cwd}>{agent.cwd}</code>
+          </div>
         ) : agent ? (
           <>
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent={agent.name}>
@@ -837,7 +880,7 @@ export function App(): React.JSX.Element {
             <TerminalView key={agent.terminalId} id={agent.terminalId} />
           </>
         ) : (
-          <EmptyState hasRepo={spaces.length > 0} hasMission={missions.length > 0} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)} />
+          <EmptyState hasRepo={spaces.length > 0} hasMission={missions.length > 0} selected={!!mission} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)} />
         )}
       </main>
 
