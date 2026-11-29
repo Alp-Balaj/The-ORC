@@ -29,6 +29,7 @@ export interface ControlHandlers {
   proposeSplit(caller: string, summary: string, workers: { name: string; task: string }[]): string
   /** Coordinator only: integrate the caller's mission into the repo's ORC branch. */
   integrateMission(caller: string): Promise<string>
+  setReady(caller: string, ready: boolean, reason: string | null): string
   /** Returns the hook's stdout (JSON for Claude Code), or null for none. */
   hookEvent(caller: string, event: HookEvent): string | null
 }
@@ -79,7 +80,7 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 /** Tools each role sees (fewer definitions = fewer tokens per turn). Runtime checks in the
  *  handlers stay as a backstop. A null role (unresolvable caller) gets every tool. */
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
-  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'search_history', 'add_to_queue']),
+  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue']),
   worker: new Set(['report_done', 'ask_human', 'search_history']),
   main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission'])
 }
@@ -165,6 +166,15 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       inputSchema: {}
     },
     async () => text(await h.integrateMission(caller))
+  )
+  server.registerTool(
+    'set_ready',
+    {
+      description:
+        'Coordinator only: hold or release the mission\'s "Ready to integrate" state. Call with ready:false when new requests arrive from the human after the mission looked finished; call with ready:true once that work is done and merged. A successful integrate_mission clears the hold too.',
+      inputSchema: { ready: z.boolean(), reason: z.string().optional().describe('Why it is held, one line') }
+    },
+    async ({ ready, reason }) => text(h.setReady(caller, ready, reason ?? null))
   )
   server.registerTool(
     'search_history',

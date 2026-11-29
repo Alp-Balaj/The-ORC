@@ -43,7 +43,8 @@ export interface SavedState {
   version: 1
   savedAt: number
   /** models/mainBranch/queueItemId are missing in states saved before 2026-11-22 (which had `model`). */
-  missions: (Omit<Mission, 'agents' | 'held' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrateError'> & {
+  missions: (Omit<Mission, 'agents' | 'held' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrateError' | 'readyHold'> & {
+    readyHold?: Mission['readyHold']
     integrated?: Mission['integrated']
     integrateError?: Mission['integrateError']
     models?: RoleModels
@@ -90,6 +91,8 @@ interface Mission {
   gate: GateView | null
   verifier: VerifierView | null
   mergedToMain: { commit: string; at: number } | null
+  /** Coordinator's hold on "ready to integrate" (more requests are coming). */
+  readyHold: { reason: string | null; at: number } | null
   integrated: IntegratedView | null
   integrateError: { message: string; files: string[]; at: number } | null
   /** The human's first prompt to the coordinator: what the Verifier checks against. */
@@ -238,6 +241,7 @@ export class Missions implements ControlHandlers {
         verifier: m.verifier,
         mergedToMain: m.mergedToMain,
         integrated: m.integrated,
+        readyHold: m.readyHold,
         integrateError: m.integrateError,
         integrating: this.integrating.has(m.id),
         paused: m.paused
@@ -283,6 +287,7 @@ export class Missions implements ControlHandlers {
       verifier: null,
       mergedToMain: null,
       integrated: null,
+      readyHold: null,
       integrateError: null,
       brief: req.brief?.trim() || null,
       paused: false,
@@ -450,6 +455,17 @@ export class Missions implements ControlHandlers {
     if (v?.status === 'running') return 'The Verifier is still running. Wait for its verdict, then call this again.'
     const r = await this.integrate(mission.id, { detach: true })
     return r.ok || r.pending ? r.message : `Not integrated: ${r.message}${r.files?.length ? ` Conflicting files: ${r.files.join(', ')}.` : ''} Tell the human.`
+  }
+
+  /** orc MCP `set_ready`: the coordinator holds (ready:false) or releases (ready:true) the mission's "Ready to integrate" state. */
+  setReady(callerTerminal: string, ready: boolean, reason: string | null): string {
+    const a = this.byTerminal.get(callerTerminal)
+    if (!a) throw new Error('unknown caller')
+    if (a.role !== 'coordinator') return 'Only the coordinator sets readiness.'
+    const mission = this.missions.get(a.missionId)!
+    mission.readyHold = ready ? null : { reason: reason?.trim() || null, at: Date.now() }
+    this.feed(mission, { kind: 'orc', from: 'coordinator', to: 'you', text: ready ? 'released the ready hold' : `holding ready${reason?.trim() ? `: ${oneLine(reason)}` : ''}` })
+    return ready ? 'Ready hold cleared.' : 'Mission held: it will not show as ready to integrate until you call set_ready with ready:true (or integrate_mission succeeds).'
   }
 
   /** The human's answer to a pending split. */
@@ -647,6 +663,7 @@ export class Missions implements ControlHandlers {
     for (const m of [mission, ...this.stackChain(mission)]) {
       m.integrated = { commit, at, integrationCommit: m.integrationCommit }
       m.integrateError = null
+      m.readyHold = null
       if (m !== mission) this.feed(m, { kind: 'main', from: 'you', to: null, text: `integrated into ${missionGit.OrcBranch} with ${mission.name}`, status: 'ok' })
     }
     this.record(mission, `Integrated into ${missionGit.OrcBranch}`, `Commit \`${commit}\`.`)
@@ -1037,6 +1054,11 @@ export class Missions implements ControlHandlers {
         if (!done && !asking) {
           const back = agent.doneSummary && agent.merge !== 'conflict' ? 'done' : 'idle'
           this.update(callerTerminal, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
+        }
+        // A worker that kept working after report_done: commit and merge what it did since.
+        if (agent.role === 'worker' && agent.doneSummary && (agent.merge === 'merged' || agent.merge === 'nothing') && !agent.mergerFor) {
+          const summary = agent.doneSummary
+          this.gitWork = this.gitWork.then(() => this.afterDone(mission, agent, summary)).catch((err) => this.orcNote(mission, `git error after ${agent.name}'s follow-up work: ${String(err)}`))
         }
         // Notes queued while it was busy would otherwise wait for a hook that never comes.
         if (agent.notes.length) setTimeout(() => this.flushNotes(agent), 800)
@@ -1615,7 +1637,7 @@ export class Missions implements ControlHandlers {
         id: m.id, name: m.name, repoPath: m.repoPath, baseBranch: m.baseBranch, permissionMode: m.permissionMode,
         models: m.models, mainBranch: m.mainBranch, queueItemId: m.queueItemId, state: m.state, createdAt: m.createdAt, feed: m.feed.slice(-MaxFeed), gating: m.gating,
         split: m.split, merged: m.merged, integrationCommit: m.integrationCommit, gate: m.gate,
-        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
+        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
         agents: [...m.agents.values()].map((a) => ({
           ...agentView(a),
           transcriptPath: a.tally?.path ?? null,
@@ -1640,7 +1662,7 @@ export class Missions implements ControlHandlers {
     }
     for (const sm of saved.missions) {
       if (this.missions.has(sm.id)) continue
-      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrateError, ...rest } = sm
+      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrateError, readyHold, ...rest } = sm
       // Saved before per-role models: keep what it ran with (one model, or Claude Code's defaults).
       const legacy = legacyModel?.trim() || null
       const mission: Mission = {
@@ -1649,6 +1671,7 @@ export class Missions implements ControlHandlers {
         mainBranch: mainBranch ?? rest.baseBranch,
         queueItemId: queueItemId ?? null,
         integrated: integrated ?? null,
+        readyHold: readyHold ?? null,
         integrateError: integrateError ?? null,
         agents: new Map(),
         held: []
@@ -1805,6 +1828,7 @@ function agentView(a: Agent): AgentView {
     parent: a.parent,
     task: a.task,
     status: a.status,
+    inTurn: a.inTurn,
     activity: a.activity,
     lastInstructionBy: a.lastInstructionBy,
     lastInstructionAt: a.lastInstructionAt,
