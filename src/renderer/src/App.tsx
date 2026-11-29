@@ -6,6 +6,7 @@ import { Banner } from './components/Banner'
 import { EmptyState } from './components/EmptyState'
 import { Feed } from './components/Feed'
 import { MergedScreen, MergeScreen, OrcMergeScreen, ReviewScreen, SplitPanel } from './components/MissionScreens'
+import { IntegratedByCoordinator, integratedState, type IntegratedState } from './components/IntegratedBadge'
 import { MissionTree } from './components/MissionTree'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { AccountsScreen } from './components/AccountsScreen'
@@ -231,6 +232,21 @@ export function App(): React.JSX.Element {
     })
     return [root, ...coords]
   }, [missions, main, mainRoot, mainTid])
+  const integratedMap = useMemo(() => {
+    const out: Record<string, IntegratedState> = {}
+    for (const m of missions) {
+      const st = integratedState(m)
+      const c = m.agents.find((a) => a.role === 'coordinator')
+      if (st && c) out[c.sessionName] = st
+    }
+    return out
+  }, [missions])
+  // The open mission's own tree: its coordinator's plain agent name (not unique across missions).
+  const integratedOne = useMemo(() => {
+    const st = mission ? integratedState(mission) : null
+    const c = mission?.agents.find((a) => a.role === 'coordinator')
+    return st && c ? { [c.name]: st } : {}
+  }, [mission])
   // Which missions' workers are folded under their coordinator: finished missions start folded, running ones open.
   // A user's click overrides the default until the app restarts.
   const [mainFolds, setMainFolds] = useState<Record<string, boolean>>({})
@@ -851,6 +867,7 @@ export function App(): React.JSX.Element {
           </Button>
         </div>
         <div className="h-[46%] min-h-45 border-b" data-testid="tree">
+          <IntegratedByCoordinator.Provider value={mainSelected ? integratedMap : integratedOne}>
           {mainSelected ? (
             mainGraph.length > 1
               ? <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} collapse={mainCollapse} />
@@ -860,6 +877,7 @@ export function App(): React.JSX.Element {
           ) : (
             <div className="p-4 text-xs text-muted-foreground">A node appears whenever an agent spawns a worker.</div>
           )}
+          </IntegratedByCoordinator.Provider>
         </div>
         <div className="panel-title flex h-8 items-center border-b px-3 section-title">Feed</div>
         <div className="min-h-0 flex-1 overflow-y-auto" data-testid="feed">

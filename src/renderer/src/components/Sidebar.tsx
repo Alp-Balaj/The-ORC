@@ -7,6 +7,7 @@ import { missionReady } from '../lib/ready'
 import { cn, formatTokens } from '../lib/utils'
 import { getMissionSort, MISSION_SORTS, saveMissionSort, sortMissions, type MissionSort } from '../lib/missionSort'
 import { missionAttention, tierBg, tierGlow, topTier } from '../lib/attention'
+import { IntegratedBadge, integratedState } from './IntegratedBadge'
 import { AgentCard, StatusDot, statusLabel } from './AgentCard'
 import { LOOP_SETUP_EVENT, LoopSetupDialog } from './LoopSetupDialog'
 import { OnboardingDialog } from './OnboardingDialog'
@@ -386,6 +387,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, selectedTer
                     >
                       {expanded ? <ChevronDown className="size-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3 shrink-0 text-muted-foreground" />}
                       <span className={cn('min-w-0 truncate', m.state === 'stopped' && 'text-faint line-through')}>{m.name}</span>
+                      {integratedState(m) && <IntegratedBadge state={integratedState(m)!} />}
                       {appRun?.missionId === m.id && appRun.status === 'running' && (
                         <MonitorPlay className="size-3 shrink-0 text-working" aria-label="Its app is running" data-testid="app-running-marker" />
                       )}
