@@ -583,8 +583,11 @@ async function namesTreeSteps(c: ReplayCtx, start: (repoPath: string, name: stri
   const labels = await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node]')].map((n) => n.getAttribute('aria-label'))`)
   log(`names tree nodes: ${JSON.stringify(labels)}`)
   await shot('tree-names-waiting-on-leads')
-  // Zoomed in on the same tree, so the labels and counters can be read.
+  // Zoomed in, the card labels (middle-shortened) are readable, but the tree is wider than the pane:
+  // log them, then fit again so the last state shows every node.
   for (let i = 0; i < 3; i++) { await js(`document.querySelector('[aria-label="Zoom in"]')?.click()`); await sleep(250) }
   await sleep(400)
-  await shot('tree-names-zoomed')
+  log(`names tree labels zoomed: ${JSON.stringify(await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node] span[title]')].map((n) => n.textContent)`))}`)
+  await js(`document.querySelector('[aria-label="Fit to view"]')?.click()`)
+  await sleep(600)
 }
