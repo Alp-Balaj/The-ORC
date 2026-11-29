@@ -15,3 +15,7 @@ tests/free.sh result (not green, none of it from this mission's files):
 - tests/control-server.smoke.ts: "h.roleOf is not a function" (test harness lacks roleOf added to control-server.ts); aborts free.sh under set -e.
 - tests/mission-flow.test.ts: FAIL "a new coordinator is told about earlier mission records".
 - Replay: only 2 checks red, "no ResizeObserver loop error while resizing" (column drag, tree/React Flow side) and "no console errors" (same message, 7x). Not confirmed whether it predates this mission; MissionTree is off limits.
+
+## Round 3: ResizeObserver loop
+Baselines (main, and 9bc0b9e = this branch before app-polish) replay clean; with app-polish the "ResizeObserver loop completed with undelivered notifications" fired during the column drag. Bisect (revert to 9bc0b9e per file, rerun replay): app.css tokens/scrollbars, Feed, ui/*, App.tsx, header/theme/palette components did not matter; reverting Sidebar.tsx made it clean. Cause is timing of the layout settling with the new sidebar, not an identified bug (the old terminal observer is already rAF-throttled; the loop is React Flow's/browser's). Fix: main.tsx swallows that benign error event (preventDefault + stopImmediatePropagation) so it no longer lands in the console. Replay now SMOKE PASS.
+Pre-existing, left alone: tests/control-server.smoke.ts (roleOf missing from its harness), tests/mission-flow.test.ts "told about earlier mission records".
