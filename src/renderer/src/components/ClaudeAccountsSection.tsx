@@ -42,11 +42,11 @@ function Row({ a, busy, onAct }: { a: ClaudeAccountView; busy: boolean; onAct: (
       <div className="flex items-center gap-2.5">
         <StateIcon state={a.state} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[13px]">
-            <span className="truncate font-medium">{a.name}</span>
-            {a.active && <span className="rounded-sm bg-accent/15 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-accent">Active</span>}
+          <div className="flex items-center gap-1.5 text-base">
+            <span className="truncate font-medium" title={a.name}>{a.name}</span>
+            {a.active && <span className="rounded-sm bg-accent/15 px-1.5 py-px text-2xs font-medium uppercase tracking-wider text-accent">Active</span>}
           </div>
-          <div className={cn('truncate text-[11.5px]', a.state === 'expired' || a.state === 'error' ? 'text-needs' : 'text-muted-foreground')}>{stateText(a)}</div>
+          <div className={cn('truncate text-xs', a.state === 'expired' || a.state === 'error' ? 'text-needs' : 'text-muted-foreground')} title={stateText(a)}>{stateText(a)}</div>
         </div>
         {a.state === 'logging-in' && (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAct(() => api().cancelClaudeLogin(a.id))}>Cancel</Button>
@@ -66,9 +66,9 @@ function Row({ a, busy, onAct }: { a: ClaudeAccountView; busy: boolean; onAct: (
         )}
       </div>
       {a.state === 'logging-in' && (
-        <div className="mt-2 space-y-1.5 pl-6 text-[11.5px] text-muted-foreground">
+        <div className="mt-2 space-y-1.5 pl-6 text-xs text-muted-foreground">
           {a.loginUrl && (
-            <a className="inline-flex max-w-full items-center gap-1 truncate text-accent hover:underline" href={a.loginUrl} target="_blank" rel="noreferrer">
+            <a className="inline-flex max-w-full items-center gap-1 truncate text-accent hover:underline" href={a.loginUrl} title={a.loginUrl} target="_blank" rel="noreferrer">
               <ExternalLink className="size-3 shrink-0" />
               <span className="truncate">Open the sign-in page</span>
             </a>
@@ -82,7 +82,7 @@ function Row({ a, busy, onAct }: { a: ClaudeAccountView; busy: boolean; onAct: (
               setCode('')
             }}
           >
-            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Paste the code if the browser shows one" aria-label="Sign-in code" className="h-7 flex-1 text-[12px]" />
+            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Paste the code if the browser shows one" aria-label="Sign-in code" className="h-7 flex-1 text-sm" />
             <Button type="submit" variant="outline" size="sm" disabled={!code.trim()}>Submit</Button>
           </form>
         </div>
@@ -133,8 +133,8 @@ export function ClaudeAccountsSection(): React.JSX.Element {
     <section className="space-y-2" data-testid="claude-accounts">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-[13px] font-medium">Claude accounts</h2>
-          <p className="text-[11.5px] text-muted-foreground">New missions use the active account. A running mission keeps the one it started with.</p>
+          <h2 className="text-base font-medium">Claude accounts</h2>
+          <p className="text-xs text-muted-foreground">New missions use the active account. A running mission keeps the one it started with.</p>
         </div>
         {!adding && (
           <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
@@ -153,27 +153,37 @@ export function ClaudeAccountsSection(): React.JSX.Element {
             setAdding(false)
           }}
         >
-          <label htmlFor="claude-account-name" className="block text-[12px] font-medium">Account name</label>
+          <label htmlFor="claude-account-name" className="block text-sm font-medium">Account name</label>
           <div className="flex items-center gap-1.5">
-            <Input id="claude-account-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Work or Personal" aria-invalid={!!nameError} aria-describedby="claude-account-name-help" className="h-8 flex-1 text-[12px]" />
+            <Input id="claude-account-name" autoFocus value={name} onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); setName('') } }} placeholder="e.g. Work or Personal" aria-invalid={!!nameError} aria-describedby="claude-account-name-help" className="h-8 flex-1 text-sm" />
             <Button type="submit" size="sm" disabled={busy || !trimmed || !!nameError}>Add &amp; sign in</Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => { setAdding(false); setName('') }}>Cancel</Button>
           </div>
-          <p id="claude-account-name-help" role={nameError ? 'alert' : undefined} className={cn('text-[11.5px] leading-snug', nameError ? 'text-destructive' : 'text-muted-foreground')}>
+          <p id="claude-account-name-help" role={nameError ? 'alert' : undefined} className={cn('text-xs leading-snug', nameError ? 'text-destructive' : 'text-muted-foreground')}>
             {nameError ?? 'Just a label for you. Next, your browser opens so you can sign in to Claude.'}
           </p>
         </form>
       )}
-      {error && <div role="alert" className="rounded-md border border-needs/40 bg-needs/10 px-3 py-1.5 text-[12px] text-needs">{error}</div>}
+      {error && <div role="alert" className="rounded-md border border-needs/40 bg-needs/10 px-3 py-1.5 text-sm text-needs">{error}</div>}
       {accounts === null ? (
-        <div className="flex items-center gap-2 px-3 py-4 text-[12px] text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" /> Checking your Claude logins…</div>
+        error ? (
+          <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5 text-sm text-muted-foreground" data-testid="claude-accounts-load-error">
+            <span>Couldn&apos;t load your Claude logins.</span>
+            <Button variant="outline" size="sm" onClick={() => { setError(null); void refresh() }}>Retry</Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" /> Checking your Claude logins…</div>
+        )
+      ) : accounts.length === 0 ? (
+        <p className="rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground" data-testid="claude-accounts-empty">No Claude accounts yet. Add one, or sign in to the default account.</p>
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">
           {accounts.map((a) => <Row key={a.id} a={a} busy={busy} onAct={act} />)}
         </ul>
       )}
       {accounts?.length === 1 && accounts[0].state === 'logged-out' && (
-        <p className="text-[11.5px] text-muted-foreground">No Claude login found yet. Sign in to the default account, or use Add account for another one.</p>
+        <p className="text-xs text-muted-foreground">No Claude login found yet. Sign in to the default account, or use Add account for another one.</p>
       )}
     </section>
   )
