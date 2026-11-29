@@ -471,7 +471,7 @@ export function App(): React.JSX.Element {
   }, [needsTotal])
 
   return (
-    <div className={cn('relative grid h-full', showBand && mission && !mainSelected && !dashRoot ? 'grid-rows-[44px_auto_minmax(0,1fr)]' : 'grid-rows-[44px_minmax(0,1fr)]')} style={{ gridTemplateColumns: `${sidebarOpen ? '300px ' : ''}minmax(0,1fr)${` ${side.width}px`}` }}>
+    <div className={cn('relative grid h-full', showBand && mission && !mainSelected && !dashRoot ? 'grid-rows-[44px_auto_minmax(0,1fr)]' : 'grid-rows-[44px_minmax(0,1fr)]')} style={{ gridTemplateColumns: `${sidebarOpen ? '300px ' : ''}minmax(0,1fr)${dashRoot ? '' : ` ${side.width}px`}` }}>
       {mergeNotice && (
         <div className={cn('absolute left-1/2 z-50 flex max-w-xl -translate-x-1/2 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs shadow-lg', 'bottom-3')} data-testid="merge-notice" role="status">
           <span className="min-w-0 break-words">{mergeNotice}</span>
@@ -834,7 +834,7 @@ export function App(): React.JSX.Element {
       </main>
 
       {/* Tree + feed */}
-      <aside className={cn('relative flex min-h-0 flex-col border-l bg-background transition-opacity', asideIdle && 'pointer-events-none opacity-40')} aria-disabled={asideIdle}>
+      {!dashRoot && <aside className={cn('relative flex min-h-0 flex-col border-l bg-background transition-opacity', asideIdle && 'pointer-events-none opacity-40')} aria-disabled={asideIdle}>
         {side.handle}
         <div className="panel-title flex h-8 items-center justify-between border-b px-3">
           <span className="section-title">{mainSelected ? 'Repo coordinators' : 'Mission tree'}</span>
@@ -865,7 +865,7 @@ export function App(): React.JSX.Element {
         <div className="min-h-0 flex-1 overflow-y-auto" data-testid="feed">
           <Feed feed={mainSelected || dashRoot ? [] : mission?.feed ?? []} />
         </div>
-      </aside>
+      </aside>}
 
       <CommandPalette
         open={dialog === 'palette'}
