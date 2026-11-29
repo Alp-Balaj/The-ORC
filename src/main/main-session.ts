@@ -229,6 +229,7 @@ export class MainSession {
         ownStatusLine: ownerStatusLine(this.dir),
         systemPrompt: mainSessionPrompt(this.repoName, this.repoPath),
         readDirs: [],
+        role: 'main',
         allowTools: MainAllowTools,
         denyTools: MainDenyTools
       })
