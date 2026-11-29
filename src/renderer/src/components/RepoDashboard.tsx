@@ -19,13 +19,13 @@ function waitingItems(ms: MissionView[]): WaitItem[] {
     const add = (key: string, tier: Tier, label: string, detail: string, at = m.createdAt): void => void out.push({ key: `${m.id}:${key}`, missionId: m.id, mission: m.name, tier, label, detail, at })
     for (const a of shownAgents(m)) {
       const t = agentTier(a)
-      if (t === 'error') add(a.name, 'error', a.merge === 'conflict' ? 'Merge conflict' : 'Crashed', a.name)
-      else if (t === 'needs') add(a.name, 'needs', 'Needs you', a.question ? `${a.name}: ${a.question}` : a.name)
-      else if (t === 'ready') add(a.name, 'ready', 'Ready to review', a.name)
+      if (t === 'error') add(a.name, 'error', a.merge === 'conflict' ? 'Conflict' : 'Crashed', a.merge === 'conflict' ? `${a.name} has a merge conflict` : `${a.name} crashed`)
+      else if (t === 'needs') add(a.name, 'needs', a.question ? 'Question' : 'Permission', a.question ? `${a.name} asks: ${a.question}` : `${a.name} is waiting on you for permission`)
+      else if (t === 'ready') add(a.name, 'ready', 'Ready to review', `${a.name} finished; review and merge its work`)
     }
     if (m.split?.status === 'pending') add('split', 'needs', 'Plan check', `Approve the proposed split (${m.split.workers.length} workers)`)
-    if (m.gate && !m.gate.ok && !m.gate.running) add('gate', 'error', 'Gate failed', m.gate.command, m.gate.at)
-    if (m.integrateError) add('integrate', 'error', 'Integration conflict', m.integrateError.files.slice(0, 2).join(', ') || m.integrateError.message, m.integrateError.at)
+    if (m.gate && !m.gate.ok && !m.gate.running) add('gate', 'error', 'Gate failed', `${m.gate.command} failed`, m.gate.at)
+    if (m.integrateError) add('integrate', 'error', 'Conflict', `Integration into the ORC branch conflicts: ${m.integrateError.files.slice(0, 2).join(', ') || m.integrateError.message}`, m.integrateError.at)
     else if (m.verifier && !m.mergedToMain && !m.integrated && m.agents.length > 0 && m.agents.every((a) => a.status === 'done' || a.status === 'exited') && m.merged.length > 0) add('integrate-ready', 'ready', 'Ready to integrate', `${m.merged.length} merged into the mission branch`)
   }
   const rank: Record<Tier, number> = { error: 0, needs: 1, ready: 2, working: 3, done: 4 }
@@ -91,6 +91,7 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
   const nextItem = items.find((i) => i.status === 'queued')
   const queueLabel = queue?.pausedReason ? `Paused: ${queue.pausedReason}` : queue?.running ? 'Running' : 'Not running'
 
+  const oneMission = new Set(ms.filter((m) => m.feed.length > 0).map((m) => m.id)).size <= 1
   const recent = ms.flatMap((m) => m.feed.map((e) => ({ e, m }))).sort((a, b) => b.e.at - a.e.at).slice(0, 10)
 
   const missionRow = (m: MissionView): React.JSX.Element => {
@@ -118,13 +119,13 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="repo-dashboard">
       <div className="mx-auto w-full max-w-3xl px-6 py-6">
-        <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-5">
+        <header className="flex min-h-14 flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold tracking-tight">{name}</h2>
             <p className="mt-0.5 truncate font-mono text-[11px] text-faint" title={root}>{root}</p>
           </div>
           {usage && (usage.fiveHour || usage.sevenDay) && (
-            <div className="shrink-0 space-y-1" data-testid="dash-usage">
+            <div className="min-h-9 shrink-0 space-y-1" data-testid="dash-usage">
               <UsageBar label="5h" w={usage.fiveHour} />
               <UsageBar label="7d" w={usage.sevenDay} />
             </div>
@@ -210,7 +211,7 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
 
         {ms.length > 0 && (
           <section className="border-t py-4" data-testid="dash-activity">
-            <h3 className={sectionTitle}>Recent activity</h3>
+            <h3 className={sectionTitle}>Recent activity{oneMission && recent[0] && <span className="ml-1.5 font-normal normal-case text-faint">{recent[0].m.name}</span>}</h3>
             {recent.length === 0 ? (
               <p className="text-[13px] text-muted-foreground">No activity yet.</p>
             ) : (
@@ -218,7 +219,7 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
                 {recent.map(({ e, m }) => (
                   <button key={`${m.id}:${e.id}`} type="button" onClick={() => onOpenMission(m.id)}
                     className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded px-1.5 py-1 text-left text-[12px] transition-colors hover:bg-accent">
-                    <span className="w-28 shrink-0 truncate text-muted-foreground">{m.name}</span>
+                    {!oneMission && <span className="w-28 shrink-0 truncate text-muted-foreground">{m.name}</span>}
                     <span className="shrink-0 font-mono text-[10.5px] text-faint">{e.kind}</span>
                     <span className="min-w-0 flex-1 truncate">{e.text}</span>
                     <span className="shrink-0 text-[11px] tabular-nums text-faint">{ago(e.at)}</span>
