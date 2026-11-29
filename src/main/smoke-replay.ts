@@ -383,6 +383,25 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('the X removes the exited worker', (await count('[data-testid=agent-card][data-agent=post-api]')) === 0 && view(m1).agents.find((a) => a.name === 'post-api')!.dismissed === true)
   await shot('replay-dismissed')
 
+  // Repo coordinators (Main selected): each mission's workers nest under its coordinator. Mission 1 is
+  // stopped by now, so its coordinator starts folded (only its finished worker "tests" is shown).
+  await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
+  await sleep(1000)
+  const mainNode = (agent: string): Promise<boolean> => js<boolean>(`!!document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')`)
+  const coordM1 = sessionName(m1, 'coordinator')
+  const testsM1 = sessionName(m1, 'tests')
+  const badge = (agent: string): Promise<string> => js<string>(`document.querySelector('[data-testid=tree] [data-agent=${JSON.stringify(agent)}] [data-testid=workers-badge]')?.textContent ?? ''`)
+  check('Main folds a stopped mission: its workers are behind a count', !(await mainNode(testsM1)) && (await badge(coordM1)) === '1 worker', await badge(coordM1))
+  await shot('replay-main-tree-folded')
+  await js(`document.querySelector('[data-testid=tree] button[aria-label="Show ${coordM1} workers"]')?.click()`)
+  await sleep(800)
+  check('showing a folded coordinator brings its workers back', await mainNode(testsM1))
+  await shot('replay-main-tree')
+  check('a running coordinator with no workers says so', await js<boolean>(`!!document.querySelector('[data-testid=tree] [data-agent=${JSON.stringify(sessionName(m2, 'coordinator'))}] [data-testid=no-workers]')`))
+  await js(`document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(testsM1)}]')?.click()`)
+  await sleep(800)
+  check('clicking a worker in Main opens its terminal', (await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)) === 'tests')
+
   await runWideTree(c, start, stamp)
 }
 
