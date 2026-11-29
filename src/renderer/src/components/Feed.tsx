@@ -77,7 +77,7 @@ const GAP_MS = 10 * 60_000
 function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
   const items = [...feed].reverse().slice(0, 80)
   if (items.length === 0) {
-    return <div className="px-3 py-4 text-[12px] text-faint">Spawns, messages and reports appear here.</div>
+    return <div className="px-3 py-4 text-sm text-faint">Spawns, messages and reports appear here.</div>
   }
   const rows: React.JSX.Element[] = []
   items.forEach((f, i) => {
@@ -86,7 +86,7 @@ function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
     if (prev && gap > GAP_MS) {
       rows.push(
         <li key={`gap-${f.id}`} aria-hidden className="flex items-center gap-2 px-1.5 pb-0.5 pt-2.5">
-          <span className="text-[10px] tabular-nums text-faint">{shortTime(prev.at)}</span>
+          <span className="text-2xs tabular-nums text-faint">{shortTime(prev.at)}</span>
           <span className="h-px flex-1 bg-border" />
         </li>
       )
@@ -113,28 +113,28 @@ function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
           t === 'amber' && 'my-0.5 rounded-l-sm border-l-2 border-needs bg-needs/10 pt-1 hover:bg-needs/15'
         )}
       >
-        <div className={cn('flex items-center gap-1.5', routine ? 'text-[11.5px] text-muted-foreground' : 'text-[12px]')}>
+        <div className={cn('flex items-center gap-1.5', routine ? 'text-xs text-muted-foreground' : 'text-sm')}>
           <span className={cn('flex', routine && 'opacity-60', grouped && !flagged && 'opacity-50')}>{icon(f)}</span>
-          {!(grouped && !flagged) && <span className={cn('truncate', routine ? 'text-muted-foreground' : 'font-medium text-foreground')}>{f.from}</span>}
+          {!(grouped && !flagged) && <span className={cn('truncate', routine ? 'text-muted-foreground' : 'font-medium text-foreground')} title={f.from}>{f.from}</span>}
           {f.to ? (
             <>
               {grouped && !flagged ? (
                 <span className="shrink-0 text-muted-foreground">{verb[f.kind]}</span>
               ) : (
-                <ArrowRight className="size-3 shrink-0 text-faint" />
+                <ArrowRight className="size-3.5 shrink-0 text-faint" />
               )}
-              <span className={cn('truncate', routine ? 'text-muted-foreground' : 'font-medium text-foreground')}>{f.to}</span>
+              <span className={cn('truncate', routine ? 'text-muted-foreground' : 'font-medium text-foreground')} title={f.to}>{f.to}</span>
             </>
           ) : (
-            <span className={cn('truncate', flagged ? 'text-foreground' : 'text-muted-foreground')}>{verb[f.kind]}</span>
+            <span className={cn('truncate', flagged ? 'text-foreground' : 'text-muted-foreground')} title={verb[f.kind]}>{verb[f.kind]}</span>
           )}
-          <span className="ml-auto shrink-0 pl-1 text-[10.5px] tabular-nums text-faint" title={fullTime(f.at)}>{shortTime(f.at)}</span>
+          <span className="ml-auto w-[3.75rem] shrink-0 pl-1 text-right text-2xs tabular-nums text-faint" title={fullTime(f.at)}>{shortTime(f.at)}</span>
         </div>
         {f.text && (
           <div
             className={cn(
               'ml-5',
-              routine ? 'line-clamp-1 text-[11px] text-faint' : 'line-clamp-2 text-[11.5px] text-muted-foreground',
+              routine ? 'line-clamp-1 text-xs text-faint' : 'line-clamp-2 text-xs text-muted-foreground',
               t === 'attention' && 'text-destructive/90',
               t === 'amber' && 'text-needs',
               f.kind === 'waiting' && 'text-waiting'

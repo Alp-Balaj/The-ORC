@@ -16,7 +16,7 @@ export function Banner({
   'data-kind'?: string
 }): React.JSX.Element {
   return (
-    <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-destructive/40 bg-destructive/5 px-3 py-1 text-[12px]" role="alert" data-testid={testId} {...rest}>
+    <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-destructive/40 bg-destructive/5 px-3 py-1 text-sm" role="alert" data-testid={testId} {...rest}>
       <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
       <span className="min-w-0 flex-1 truncate text-foreground" title={text}>{text}</span>
       {action && (

@@ -534,16 +534,16 @@ export function App(): React.JSX.Element {
           </Button>
         </div>
         {dashRoot ? (
-          <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-dash">
+          <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-dash">
             <span className="shrink-0 text-muted-foreground">Repo</span>
             <span className="shrink-0 text-faint">/</span>
             <span className="truncate font-semibold" title={dashRoot}>{dashRoot.split(/[\\/]/).pop()}</span>
           </div>
         ) : mainSelected ? (
           <>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-main">
+            <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-main">
               <span className="shrink-0 font-semibold">Main session</span>
-              <span className="truncate text-muted-foreground">oversees {main?.repoName ?? 'this repo'}</span>
+              <span className="truncate text-muted-foreground" title={`Oversees ${main?.repoName ?? 'this repo'}`}>oversees {main?.repoName ?? 'this repo'}</span>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {mainRunning ? (
@@ -559,10 +559,10 @@ export function App(): React.JSX.Element {
           </>
         ) : mission ? (
           <>
-            <div className="flex min-w-0 items-center gap-1.5 text-[13px]" data-testid="header-mission">
+            <div className="flex min-w-0 items-center gap-1.5 text-base" data-testid="header-mission">
               <span className="shrink-0 text-muted-foreground">{mission.repoPath.split(/[\\/]/).pop()}</span>
               <span className="shrink-0 text-faint">/</span>
-              <span className="truncate font-semibold">{mission.name}</span>
+              <span className="truncate font-semibold" title={mission.name}>{mission.name}</span>
             </div>
             {mission.state === 'stopped' && (
               <div className="flex shrink-0 items-center gap-1">
@@ -625,7 +625,7 @@ export function App(): React.JSX.Element {
                     <Square /> {appBusy ? 'Stopping…' : 'Stop app'}
                   </Button>
                 ) : (
-                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy || !!mission.mergedToMain} data-testid="run-app" title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle} onClick={runApp}>
+                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy || !!mission.mergedToMain || !space?.runCommand} data-testid="run-app" title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle} onClick={runApp}>
                     <MonitorPlay /> {appBusy ? 'Starting…' : 'Run app'}
                   </Button>
                 )}
@@ -680,7 +680,7 @@ export function App(): React.JSX.Element {
                 data-testid="open-main-merge"
                 title={onOrc ? withHint(`Merge the ORC branch (${onOrc} integrated mission${onOrc === 1 ? '' : 's'}) into ${mission.mainBranch}`, 'mergeScreen') : 'No mission integrated into the ORC branch yet'}
               >
-                <GitMerge /> Merge to main{onOrc > 0 && <span className="rounded bg-primary-foreground/20 px-1 font-mono text-[11px]" data-testid="orc-count">{onOrc}</span>}
+                <GitMerge /> Merge to main{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
               </Button>
             </div>
           </>
@@ -693,7 +693,7 @@ export function App(): React.JSX.Element {
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
           <CircleCheck className="size-4 shrink-0 text-done" />
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 truncate" title={`All leads are done. ${readyChecks(mission).text}`}>
             <span className="font-medium">All leads are done.</span> <span className="text-muted-foreground">{readyChecks(mission).text}</span>
           </span>
           <Button size="xs" variant="outline" className="ml-auto shrink-0" data-testid="ready-review-merge" onClick={() => { dismissBand(mission.id); setView('merge') }}>
@@ -766,14 +766,14 @@ export function App(): React.JSX.Element {
               <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent="main-session">
                 <TerminalSquare className="size-3.5 shrink-0" />
                 <span className="shrink-0 font-medium text-foreground">{main.sessionName}</span>
-                <span className="min-w-0 truncate text-[11px] text-faint">{main.activity || (mainRunning ? '' : 'Ended. Start begins a new conversation.')}</span>
+                <span className="min-w-0 truncate text-xs text-faint" title={main.activity || undefined}>{main.activity || (mainRunning ? '' : 'Ended. Start begins a new conversation.')}</span>
               </div>
               <TerminalView key={main.terminalId} id={main.terminalId} />
             </>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="main-empty">
               <div className="text-sm font-medium">Main session</div>
-              <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+              <p className="max-w-sm text-base leading-relaxed text-muted-foreground">
                 One Claude Code session above {main?.repoName ?? 'this repo'}'s missions. It sees only this repo's missions, queue and docs, and it does not own any of them.
               </p>
               <Button size="sm" data-testid="main-start-empty" onClick={() => mainRoot && void window.orc.startMainSession(mainRoot)}>
@@ -801,8 +801,8 @@ export function App(): React.JSX.Element {
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="app-head">
               <MonitorPlay className="size-3.5 shrink-0" />
               <span className="shrink-0 font-medium text-foreground">App</span>
-              <span className="min-w-0 truncate font-mono text-[11px]">{missionApp.command}</span>
-              <span className="min-w-0 truncate font-mono text-[11px] text-faint">{missionApp.cwd}</span>
+              <span className="min-w-0 truncate font-mono text-xs" title={missionApp.command}>{missionApp.command}</span>
+              <span className="min-w-0 truncate font-mono text-xs text-faint" title={missionApp.cwd}>{missionApp.cwd}</span>
               {missionApp.status === 'exited' && (
                 <Badge variant="exited" className="ml-auto shrink-0" data-testid="app-exited">exited{missionApp.exitCode !== null ? ` (${missionApp.exitCode})` : ''}</Badge>
               )}
@@ -819,7 +819,8 @@ export function App(): React.JSX.Element {
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent={agent.name}>
               <TerminalSquare className="size-3.5 shrink-0" />
               <span className="shrink-0 font-medium text-foreground">{agent.sessionName}</span>
-              <span className="min-w-0 truncate font-mono text-[11px] text-faint">{agent.cwd}</span>
+              <span className="min-w-0 truncate font-mono text-xs text-faint" title={agent.cwd}>{agent.cwd}</span>
+              {agent.status === 'exited' && <Badge variant="exited" className="ml-auto shrink-0" data-testid="agent-exited">ended</Badge>}
             </div>
             {agent.question && (
               <div className="question-banner" data-testid="question-banner" title={agent.question}>
@@ -841,7 +842,7 @@ export function App(): React.JSX.Element {
           <Button
             size="sm"
             variant="ghost"
-            className={cn('h-6 px-1.5 text-[11px]', showMessages && 'bg-selected text-foreground hover:bg-selected')}
+            className={cn('h-6 px-1.5 text-xs', showMessages && 'bg-selected text-foreground hover:bg-selected')}
             onClick={() => setShowMessages((v) => !v)}
             aria-pressed={showMessages}
             title={showMessages ? 'Messages shown on the tree: click to hide' : 'Draw messages between agents on the tree'}
