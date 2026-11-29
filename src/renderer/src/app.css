@@ -233,8 +233,8 @@
 /* React Flow. */
 .react-flow { --xy-background-color: transparent; }
 .react-flow__attribution { display: none; }
-.react-flow__edge-path { stroke: var(--color-edge); stroke-width: 1.5; }
-.react-flow__edge.message .react-flow__edge-path { stroke: var(--color-done); stroke-dasharray: 4 4; }
+.react-flow__edge-path { stroke: var(--color-edge); stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
+.react-flow__edge.message .react-flow__edge-path { stroke: var(--color-done); stroke-dasharray: 3 3; }
 .react-flow__edge.message.failed .react-flow__edge-path { stroke: var(--color-destructive); }
 .react-flow__handle { opacity: 0; }
 /* Focus mode: everything outside the focused node's neighbourhood fades. */
