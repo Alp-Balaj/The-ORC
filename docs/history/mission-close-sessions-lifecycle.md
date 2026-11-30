@@ -11,5 +11,11 @@
 - Missions stopped/merged before this change have no `## Outcome` section ("no outcome recorded").
 - Not exercised end to end (billed/UI); only typecheck + unit tests.
 
-## run_app (follow-up)
-Main-only `run_app(name)`: confirm dialog (button "Run app"), then calls index.ts `runApp(id)`, the same function the UI's `app:run` IPC uses (builds the integration, `appRunner.run` starts a separate copy with its own data folder). Errors (no run command, merged mission) come back as text. Cancel returns `cancelled by human`. Prompt and allow list updated. Not launched in tests.
+## run_app (removed)
+A main-only `run_app(name)` MCP tool was added and then **removed** (see `mission-close-sessions-run-app-button.md`). It is replaced by a Run app / Stop app button in the Main session header (`MainSessionActions.tsx`, IPCs `app:run-orc` / `app:orc-exists`) that runs the ORC branch. No `run_app` tool, confirm type or prompt line exists any more; `stop_mission` is untouched.
+
+## Verification pass (verify-fixes)
+- `tests/free.sh`: first run FAILED at the hidden UI replay (typecheck, unit tests, `control-server.smoke` all PASS). Cause: this mission's Run app button made the Main session action bar wider than the right panel (button clipped, horizontal scrollbar, layout 10px short). Fixed with `flex-wrap` on the action bar (`App.tsx`) and on `MainSessionActions`' row. Second run: typecheck, unit tests, replay and crash/quit recovery all PASS. Read `screenshot-19-header-main-session.png`: Integrate, Merge to main, Run app (disabled, no ORC branch/run command in the sandbox) and Stop all fit in one row.
+- Integrated-but-unmerged missions stay open on purpose (the human may still talk to the coordinator). They are now labelled plainly in `list_missions` (lifecycle tag) and `missions_summary`: integrated, waiting for Merge to main, sessions idle but still open, `stop_mission` closes them. No auto-close timer.
+- New unit tests: `stop-agent.test.ts` (stopMissionRecorded writes `## Outcome` "stopped", once only) and `mission-flow.test.ts` (merge writes Outcome "merged").
+- Flakiness: after the fix, one full free.sh run passed every stage (out2). Later reruns (labels/tests only changed since) failed different, unrelated replay checks each time (Integrate/merge steps; folded-coordinator checks), so the hidden replay looks timing-flaky under load. The last rerun was stopped by the human before finishing.

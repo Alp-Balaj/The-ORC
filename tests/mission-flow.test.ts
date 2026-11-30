@@ -92,6 +92,7 @@ const hook = (m: Missions, t: string, e: Record<string, unknown>) => m.hookEvent
   const note = notes.length === 1 ? readFileSync(join(recordsDir, notes[0]), 'utf8') : ''
   ok('one mission record note, dated and named', /^\d{4}-\d{2}-\d{2} - plan\.md$/.test(notes[0] ?? ''), notes.join())
   ok('the record holds brief, split, reports, Verifier and the merge with session ids', ['## Brief', 'make a.txt and b.txt', '## Approved split', '## Report from a', '## Report from b', '## Verifier report', 'Template sha256', '## Merged into main', '--resume', 'AI-generated'].every((x) => note.includes(x)), note.length + ' chars')
+  ok('the merged record ends with Outcome "merged"', /## Outcome[^\n]*\n\nmerged/.test(note))
   // The next mission's coordinator is pointed at this record and may read it without a prompt.
   const next = await m.startMission({ repoPath: r, name: 'plan2', permissionMode: 'acceptEdits' })
   ok('no check is the default', m.views().find((x) => x.id === next)!.gating === 'none')

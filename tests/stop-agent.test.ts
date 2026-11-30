@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Missions } from '../src/main/missions.ts'
 import type { TerminalHost } from '../src/main/terminals.ts'
+import { recordOutcome } from '../src/main/records.ts'
 import { shownAgents } from '../src/shared/types.ts'
 
 let failed = 0
@@ -243,6 +244,23 @@ for (const conflict of [false, true]) {
     await w2.m.restore(snap, { isOrphan: () => false, kill: () => {} })
     ok('conflict: a restart does not resume it', !w2.launches.includes(`${id}:b`))
   }
+}
+
+{
+  // stop_mission records Outcome "stopped"; a merged mission keeps "merged".
+  const r = repo('outcome')
+  const w = world()
+  const { m } = w
+  const recordsDir = join(root, 'records')
+  m.recordsDirFor = () => recordsDir
+  const id = await m.startMission({ repoPath: r, name: 'outcome', permissionMode: 'acceptEdits', gating: 'none' })
+  const res = m.stopMissionRecorded(id)
+  const noteFile = res?.record ?? ''
+  const note = noteFile ? readFileSync(noteFile, 'utf8') : ''
+  ok('stopMissionRecorded writes Outcome "stopped"', /## Outcome[^\n]*\n\nstopped/.test(note), note.slice(-200))
+  ok('recordOutcome reads "stopped"', recordOutcome(noteFile) === 'stopped')
+  m.stopMissionRecorded(id)
+  ok('stopping twice does not add a second Outcome', (readFileSync(noteFile, 'utf8').match(/## Outcome/g) ?? []).length === 1)
 }
 
 rmSync(root, { recursive: true, force: true })
