@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'motion/react'
-import { CircleHelp, CheckCheck, GitMerge, Swords, Eye, Square, X } from 'lucide-react'
+import { AlertTriangle, CircleHelp, CircleDashed, CheckCheck, GitMerge, Swords, Eye, Square, X } from 'lucide-react'
 import type { AgentView, AgentStatus } from '../../../shared/types'
 import { ago, cn, formatTokens } from '../lib/utils'
 import { Button } from './ui/button'
@@ -59,8 +59,10 @@ export function StatusDot({ status, crashed, className }: { status: AgentStatus;
   return <span className={cn('inline-block size-2 shrink-0 rounded-full', crashed ? 'bg-destructive' : dotClass[status], className)} />
 }
 
-export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }: {
+export function AgentCard({ a, missionId, selected, onSelect, onReview, onStop, onDismiss }: {
   a: AgentView
+  /** The mission this agent belongs to (answers to its questions go to it). */
+  missionId: string
   selected: boolean
   onSelect: () => void
   onReview?: () => void
@@ -200,12 +202,57 @@ export function AgentCard({ a, selected, onSelect, onReview, onStop, onDismiss }
         </button>
       )}
       {a.question && (
-        <div className="mt-1.5 ml-4 flex min-w-0 gap-1.5 rounded-md bg-needs/10 px-2 py-1 text-sm leading-snug text-foreground">
-          <CircleHelp className="mt-px size-3.5 shrink-0 text-needs" />
-          <span className="min-w-0 break-words">{a.question}</span>
+        <div className="mt-1.5 ml-4 min-w-0 rounded-md border border-needs/40 bg-needs/10 px-2 py-1.5 text-sm leading-snug text-foreground" data-testid="question-block">
+          <div className="flex min-w-0 gap-1.5 font-medium">
+            <CircleHelp className="mt-0.5 size-4 shrink-0 text-needs" />
+            <span className="min-w-0 break-words">{a.question}</span>
+          </div>
+          {a.questionOptions && a.questionOptions.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {a.questionOptions.map((option) => (
+                <Button
+                  key={option}
+                  size="xs"
+                  variant="outline"
+                  data-testid="question-option"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.orc.answerQuestion(missionId, a.name, option)
+                  }}
+                >
+                  {option}
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
       )}
-      {a.doneSummary && (
+      {a.stuck && (
+        <div className="mt-1 flex min-w-0 items-center gap-1 pl-4 text-xs text-needs" data-testid="stuck-line" title={a.stuck.reason}>
+          <AlertTriangle className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">{a.stuck.reason}</span>
+        </div>
+      )}
+      {a.report ? (
+        <div className="mt-1.5 grid min-w-0 gap-1 pl-4 text-xs" data-testid="report">
+          <div className="flex min-w-0 gap-1.5 text-muted-foreground">
+            <CheckCheck className="mt-px size-3.5 shrink-0 text-done" />
+            <span className="line-clamp-2" title={a.report.done}>{a.report.done}</span>
+          </div>
+          {a.report.left && (
+            <div className="flex min-w-0 gap-1.5 text-muted-foreground">
+              <CircleDashed className="mt-px size-3.5 shrink-0 text-faint" />
+              <span className="line-clamp-2" title={a.report.left}><span className="text-faint">Left: </span>{a.report.left}</span>
+            </div>
+          )}
+          {a.report.needsFromHuman && (
+            <div className="flex min-w-0 gap-1.5 text-needs">
+              <AlertTriangle className="mt-px size-3.5 shrink-0" />
+              <span className="line-clamp-2" title={a.report.needsFromHuman}>Needs from you: {a.report.needsFromHuman}</span>
+            </div>
+          )}
+        </div>
+      ) : a.doneSummary && (
         <div className="mt-1.5 flex min-w-0 gap-1.5 pl-4 text-xs text-muted-foreground">
           <CheckCheck className="mt-px size-3.5 shrink-0 text-done" />
           <span className="line-clamp-2" title={a.doneSummary}>{a.doneSummary}</span>

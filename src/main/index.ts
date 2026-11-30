@@ -248,8 +248,8 @@ const control = new ControlServer({
   agentForToken: (t) => missions.agentForToken(t) ?? mainAgentForToken(t),
   roleOf: (c) => (mainByTerminal(c) ? 'main' : (missions.callerInfo(c)?.role ?? null)),
   spawnAgent: (c, n, t) => missions.spawnAgent(c, n, t),
-  reportDone: (c, s) => missions.reportDone(c, s),
-  askHuman: (c, q) => missions.askHuman(c, q),
+  reportDone: (c, s, x) => missions.reportDone(c, s, x),
+  askHuman: (c, q, o) => missions.askHuman(c, q, o),
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c) => missions.integrateMission(c),
@@ -459,6 +459,9 @@ ipcMain.handle('missions:run-gate', (_e, id: string) => {
   const m = missions.views().find((x) => x.id === id)
   return m ? missions.runGate(id, spaces.gateCommand(m.repoPath)) : undefined
 })
+ipcMain.handle('missions:request-changes', (_e, id: string, agent: string, note: string) => missions.requestChanges(id, agent, note))
+ipcMain.handle('missions:send-verifier-findings', (_e, id: string, agent: string | null) => missions.sendVerifierFindings(id, agent))
+ipcMain.handle('missions:answer-question', (_e, id: string, agent: string, answer: string) => missions.answerQuestion(id, agent, answer))
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
 ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))
 ipcMain.handle('orc:diff', (_e, repo: string) => missions.orcDiff(repo))

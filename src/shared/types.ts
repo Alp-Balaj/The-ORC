@@ -12,6 +12,12 @@ export function settledStatus(a: { subagents: number; doneSummary: string | null
   return a.doneSummary && a.merge !== 'conflict' ? 'done' : 'idle'
 }
 
+export interface ReportView {
+  done: string
+  left: string | null
+  needsFromHuman: string | null
+}
+
 export interface AgentView {
   name: string
   sessionName: string
@@ -30,7 +36,13 @@ export interface AgentView {
   sessionId: string
   terminalId: string
   question: string | null
+  /** Suggested answers the agent offered with ask_human (clickable in the UI). */
+  questionOptions?: string[] | null
   doneSummary: string | null
+  /** Structured report_done fields (done = what changed; the rest are optional). */
+  report?: ReportView | null
+  /** Set by the stuck-lead detector: idle without reporting, or waiting on you, for too long. */
+  stuck?: { since: number; reason: string } | null
   /** Fresh tokens this session has used: input + cache writes + output, summed over its
    *  transcript's assistant messages. Cache reads are left out (they would count the same
    *  context again on every turn). */
