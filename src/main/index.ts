@@ -9,6 +9,7 @@ import { isMainSessionTerminal, mainSessionTerminalId } from '../shared/types.ts
 import type { SpacePatch } from '../preload/index.ts'
 import { ControlServer } from './control-server.ts'
 import { HistoryIndex } from './history-index.ts'
+import { registerHistoryBrowserIpc } from './history-browser.ts'
 import { renameOver } from './rename-over.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { configLinks, cleanText, proposeEditsPrompt, rememberPrompt, RuleStore } from './rules.ts'
@@ -568,6 +569,7 @@ ipcMain.handle('spaces:set-gate', (_e, root: string, command: string | null) => 
   send('spaces:changed', spaces.list())
 })
 ipcMain.handle('spaces:list', () => spaces.list())
+registerHistoryBrowserIpc(ipcMain, { index: historyIdx, recordsDir: (repo) => spaces.recordsPath(repo) })
 ipcMain.handle('queue:list', () => queue.list())
 ipcMain.handle('queue:add', async (_e, root: string, title: string, details: string) => {
   const space = await spaces.add(root)
