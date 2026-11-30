@@ -309,7 +309,7 @@ export class Missions implements ControlHandlers {
         task: '',
         cwd: repo,
         branch: mission.baseBranch,
-        systemPrompt: coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission)),
+        systemPrompt: this.withPreamble(repo, coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission))),
         // Already the brief, so its UserPromptSubmit (counted as the human's) doesn't replace it.
         firstPrompt: mission.brief ?? undefined
       })
@@ -409,7 +409,7 @@ export class Missions implements ControlHandlers {
       cwd: wt.path,
       branch: wt.branch,
       systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName),
-      firstPrompt: task
+      firstPrompt: this.withPreamble(mission.repoPath, task)
     })
     this.feed(mission, { kind: 'spawn', from: caller.name, to: name, text: oneLine(task) })
     return (
@@ -1545,6 +1545,13 @@ export class Missions implements ControlHandlers {
   gateCommandFor: (repo: string) => string | null = () => null
   /** Whether verified queue missions in this repo integrate on their own. Wired to the space setting. */
   autoIntegrateFor: (repo: string) => boolean = () => true
+  briefPreambleFor: (repo: string) => string = () => ''
+
+  /** Prepends the space's preamble (if any) under a short heading; empty preamble leaves text unchanged. */
+  private withPreamble(repo: string, text: string): string {
+    const p = this.briefPreambleFor(repo).trim()
+    return p ? `Space notes:\n${p}\n\n${text}` : text
+  }
 
   /** Gets text to an agent: typed into its terminal when it is idle (Claude Code has no way to
    *  message a session from outside), otherwise attached to its next hook. */
@@ -1686,7 +1693,7 @@ export class Missions implements ControlHandlers {
   }
 
   private systemPromptFor(mission: Mission, a: Agent): string {
-    if (a.role === 'coordinator') return coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission))
+    if (a.role === 'coordinator') return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission)))
     const parent = a.parent ? mission.agents.get(a.parent) : null
     return workerPrompt(mission.name, a.sessionName, parent?.sessionName ?? `${mission.name}/coordinator`)
   }

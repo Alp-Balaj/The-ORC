@@ -182,6 +182,8 @@ export interface SpaceView {
   notifications: boolean
   /** Verified queue missions are integrated into the ORC branch automatically. Default on. */
   autoIntegrate: boolean
+  /** Free text prepended to the coordinator's prompt and every lead brief in this space. */
+  briefPreamble: string
   /** A gate command guessed from the repo (e.g. "pnpm typecheck"), shown when gateCommand is null. */
   suggestedGate: string | null
   /** Onboarding finished for this repo (epoch ms), or null: The ORC has not enrolled it yet.
