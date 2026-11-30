@@ -277,6 +277,7 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'you may call `mcp__orc__integrate_mission` to put it on the repo\'s ORC branch. If it conflicts with',
     'other missions\' work, The ORC resolves it with a merge agent and messages you the result; never',
     'merge or resolve it yourself, and the human still merges the ORC branch to main.',
+    'When you call `mcp__orc__integrate_mission`, pass `corrections`: list what the human corrected, steered or sent back, one line each (the correction and the lesson), only things worth remembering; leave empty if none. They become the record\'s Corrections section.',
     'If the human sends more requests after the mission looked finished, call `mcp__orc__set_ready` with ready:false',
     'and a reason so it does not show as ready to integrate; call it with ready:true once that work is merged.',
     'Messages starting with [The ORC] come from the app, not the human.',

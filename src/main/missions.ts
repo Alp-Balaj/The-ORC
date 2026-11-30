@@ -11,7 +11,7 @@ import type { TerminalHost } from './terminals.ts'
 import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
-import { appendRecord, pastRecords, recordPath } from './records.ts'
+import { appendRecord, correctionsBody, pastRecords, recordPath } from './records.ts'
 
 /** Silence (no hook at all) after which a lead background-task counter is considered stuck and reset. */
 const WAITING_STALE_MS = 15 * 60_000
@@ -99,6 +99,8 @@ interface Mission {
   mergedToMain: { commit: string; at: number } | null
   /** Coordinator's hold on "ready to integrate" (more requests are coming). */
   readyHold: { reason: string | null; at: number } | null
+  /** Runtime only: the coordinator was already shown the raw send-backs once (curated Corrections). */
+  correctionsAsked?: boolean
   integrated: IntegratedView | null
   integrateError: { message: string; files: string[]; at: number } | null
   /** The human's first prompt to the coordinator: what the Verifier checks against. */
@@ -450,7 +452,7 @@ export class Missions implements ControlHandlers {
   }
 
   /** orc MCP `integrate_mission`: the coordinator integrates its own mission into the ORC branch. */
-  async integrateMission(callerTerminal: string): Promise<string> {
+  async integrateMission(callerTerminal: string, corrections?: string[]): Promise<string> {
     const a = this.byTerminal.get(callerTerminal)
     if (!a) throw new Error('unknown caller')
     if (a.role !== 'coordinator') return 'Only the coordinator integrates the mission.'
@@ -459,6 +461,16 @@ export class Missions implements ControlHandlers {
     if (busy.length) return `Not finished: ${busy.map((x) => x.name).join(', ')} not merged yet. Wait for their reports first.`
     const v = mission.verifier
     if (v?.status === 'running') return 'The Verifier is still running. Wait for its verdict, then call this again.'
+    if (corrections === undefined) {
+      // Raw material for the coordinator only; the app never writes these to the record itself.
+      const raw = mission.feed.filter((f) => f.from === 'you' && (f.kind === 'steer' || /^(sent back|requested changes):/.test(f.text))).map((f) => `- ${f.to ?? ''}: ${oneLine(f.text)}`)
+      if (raw.length && !mission.correctionsAsked) {
+        mission.correctionsAsked = true
+        return `Before integrating: the human sent these back or steered during the mission:\n${raw.slice(0, 20).join('\n')}\nCall integrate_mission again with \`corrections\`: one line each (what was corrected and the lesson), only what is worth remembering; [] if none.`
+      }
+    }
+    const corr = correctionsBody(corrections ?? [])
+    if (corr) this.record(mission, 'Corrections', corr)
     const r = await this.integrate(mission.id, { detach: true })
     return r.ok || r.pending ? r.message : `Not integrated: ${r.message}${r.files?.length ? ` Conflicting files: ${r.files.join(', ')}.` : ''} Tell the human.`
   }

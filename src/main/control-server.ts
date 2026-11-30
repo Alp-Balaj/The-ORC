@@ -28,7 +28,7 @@ export interface ControlHandlers {
   stopAgent(caller: string, name: string, reason: string | null): string
   proposeSplit(caller: string, summary: string, workers: { name: string; task: string }[]): string
   /** Coordinator only: integrate the caller's mission into the repo's ORC branch. */
-  integrateMission(caller: string): Promise<string>
+  integrateMission(caller: string, corrections?: string[]): Promise<string>
   setReady(caller: string, ready: boolean, reason: string | null): string
   /** Returns the hook's stdout (JSON for Claude Code), or null for none. */
   hookEvent(caller: string, event: HookEvent): string | null
@@ -184,10 +184,10 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
     'integrate_mission',
     {
       description:
-        'Coordinator only: when every lead has reported and merged, integrate the mission into the repo\'s ORC branch (not main). Returns the result, or "pending" on conflict (a [The ORC] message follows).',
-      inputSchema: {}
+        'Coordinator only: when every lead has reported and merged, integrate the mission into the repo\'s ORC branch (not main). Returns the result, or "pending" on conflict (a [The ORC] message follows). Also pass `corrections`: what the human corrected, steered or sent back during the mission, one line each (the correction and the lesson), only things worth remembering; [] if none. It goes into the mission record. If you omit it and the mission had send-backs or steering, the first call returns them for you to curate and does not integrate.',
+      inputSchema: { corrections: z.array(z.string().max(300)).max(12).optional().describe('Curated corrections, one line each; [] if none') }
     },
-    async () => text(await h.integrateMission(caller))
+    async ({ corrections }) => text(await h.integrateMission(caller, corrections))
   )
   server.registerTool(
     'set_ready',
