@@ -339,9 +339,17 @@ export interface CombinedDiff {
   commits: number
 }
 
-/** Everything the mission would bring to `base`: base...integration. */
-export async function combinedDiff(repo: string, mission: string, base: string): Promise<CombinedDiff> {
-  return rangeDiff(repo, base, integrationBranch(mission))
+/** Everything the mission brings: base...integration. Once the mission was integrated into the ORC
+ *  branch (base) that range is empty, so with `firstIntegration` (the commit of its first
+ *  integration) the base is that commit's first parent: the ORC branch as it was before the
+ *  mission landed, whose merge-base with the integration branch is the fork point. */
+export async function combinedDiff(repo: string, mission: string, base: string, firstIntegration?: string | null): Promise<CombinedDiff> {
+  let from = base
+  if (firstIntegration) {
+    const p = await git(repo, ['rev-parse', '--verify', '-q', `${firstIntegration}^1`], { allowFail: true })
+    if (p.code === 0 && p.stdout) from = p.stdout
+  }
+  return rangeDiff(repo, from, integrationBranch(mission))
 }
 
 /** base...head: what head would bring to base. */
