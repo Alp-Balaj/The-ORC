@@ -5,6 +5,20 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 let running: Promise<string> | null = null
+let beforeForcedExit: () => void = () => {}
+/** index.ts registers the save-and-stop-sessions routine the forced exit runs first. */
+export function setBeforeForcedExit(fn: () => void): void {
+  beforeForcedExit = fn
+}
+
+/** Graceful app.quit(), then a bounded force-exit: a hung shutdown (open window, pty/claude children) must not keep the old app alive. */
+export function quitWithDeadline(graceMs = 6000): void {
+  app.quit()
+  setTimeout(() => {
+    try { beforeForcedExit() } catch (err) { console.error('forced-exit cleanup failed', err) }
+    app.exit(0)
+  }, graceMs).unref()
+}
 
 /** True when this process runs from the stable copy that scripts/orc-app.sh builds (not dev, not a worktree's Run app copy). */
 function isStableCopy(): boolean {
@@ -34,7 +48,7 @@ export function updateApp(script = join(app.getAppPath(), 'scripts', 'orc-app.sh
       if (!err) {
         if (!isStableCopy()) return resolveRun('Updated')
         relaunchAfterExit(app.getAppPath())
-        setTimeout(() => app.quit(), 300)
+        setTimeout(() => quitWithDeadline(), 300)
         return resolveRun('Restarting')
       }
       const tail = `${stderr}\n${stdout}`.trim().split('\n').slice(-6).join('\n')
