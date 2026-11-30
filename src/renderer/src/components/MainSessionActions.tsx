@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ChevronDown, GitMerge, Loader2 } from 'lucide-react'
-import type { MissionView } from '../../../shared/types'
+import { AlertTriangle, ChevronDown, GitMerge, Loader2, MonitorPlay, Square } from 'lucide-react'
+import type { AppRunView, MissionView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { dialogPanel } from './ui/dialog'
@@ -16,7 +16,7 @@ export function readyToIntegrate(m: MissionView): boolean {
 }
 
 /** Integrate + Merge to main for the main session header. Uses the existing integrate / mergeToMain IPC. */
-export function MainSessionActions({ repo, missions, onMerged }: { repo: string; missions: MissionView[]; onMerged: (n: number, message: string, branch: string) => void }): React.JSX.Element {
+export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMerged }: { repo: string; missions: MissionView[]; appRun: AppRunView | null; hasRunCommand: boolean; onMerged: (n: number, message: string, branch: string) => void }): React.JSX.Element {
   const inRepo = useMemo(() => missions.filter((m) => m.repoPath === repo), [missions, repo])
   const ready = inRepo.filter(readyToIntegrate)
   const integrating = inRepo.filter((m) => m.integrating)
@@ -29,6 +29,10 @@ export function MainSessionActions({ repo, missions, onMerged }: { repo: string;
   const [busy, setBusy] = useState<string | null>(null)
   const [merging, setMerging] = useState(false)
   const [updating, setUpdating] = useState(false)
+  const [orcExists, setOrcExists] = useState(false)
+  const [appBusy, setAppBusy] = useState(false)
+  const [appError, setAppError] = useState<string | null>(null)
+  const orcRunning = appRun?.status === 'running' && appRun.missionId === `orc:${repo}`
   const [result, setResult] = useState<(Result & { kind: 'integrate' | 'merge' }) | null>(null)
 
   useEffect(() => {
@@ -37,6 +41,19 @@ export function MainSessionActions({ repo, missions, onMerged }: { repo: string;
     return () => { live = false }
   }, [repo, sig, merging])
 
+  useEffect(() => {
+    let live = true
+    void window.orc.orcBranchExists(repo).then((e) => live && setOrcExists(e)).catch(() => live && setOrcExists(false))
+    return () => { live = false }
+  }, [repo, sig, merging, ahead])
+  const runOrc = (): void => {
+    setAppBusy(true)
+    setAppError(null)
+    window.orc.runOrcApp(repo)
+      .catch((err: unknown) => setAppError(String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+      .finally(() => setAppBusy(false))
+  }
+  const runTitle = !orcExists ? `No ${OrcBranch} branch yet: integrate a mission first.` : !hasRunCommand ? 'No run command set. Open Space settings (the gear beside this repo in the sidebar) and enter one under Run command.' : `Runs the app from ${OrcBranch} in a separate copy with its own data folder`
   const integrate = async (list: MissionView[]): Promise<void> => {
     setBusy(list.length === 1 ? list[0].id : 'all')
     setResult(null)
@@ -101,6 +118,21 @@ export function MainSessionActions({ repo, missions, onMerged }: { repo: string;
         title={ahead ? `Merge ${OrcBranch} into ${mainBranch}` : `${OrcBranch} has nothing that ${mainBranch} doesn't`}>
         {merging ? <Loader2 className="animate-spin" /> : <GitMerge />} {merging ? 'Merging…' : `Merge to ${mainBranch}`}
       </Button>
+      {orcRunning ? (
+        <Button size="sm" variant="outline" className="text-xs" disabled={appBusy} data-testid="main-stop-app" title="End the app and everything it started" onClick={() => { setAppBusy(true); void window.orc.stopApp().finally(() => setAppBusy(false)) }}>
+          <Square /> {appBusy ? 'Stopping…' : 'Stop app'}
+        </Button>
+      ) : (
+        <Button size="sm" variant="outline" className="text-xs" disabled={appBusy || !orcExists || !hasRunCommand} data-testid="main-run-app" title={runTitle} onClick={runOrc}>
+          {appBusy ? <Loader2 className="animate-spin" /> : <MonitorPlay />} {appBusy ? 'Starting…' : 'Run app'}
+        </Button>
+      )}
+      {appError && !working && !result && (
+        <div className="absolute top-full right-0 z-30 mt-1 flex w-[340px] max-w-[80vw] flex-col gap-1.5 rounded-lg border border-destructive/50 bg-card p-2.5 text-xs shadow-xl" role="status" data-testid="main-app-error">
+          <span className="flex items-start gap-2 break-words text-destructive"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" />Couldn't start the app: {appError}</span>
+          <Button size="xs" variant="ghost" className="self-end" onClick={() => setAppError(null)}>Dismiss</Button>
+        </div>
+      )}
       {(working || result) && (
         <div className={cn('absolute top-full right-0 z-30 mt-1 flex w-[340px] max-w-[80vw] flex-col gap-1.5 rounded-lg border bg-card p-2.5 text-xs shadow-xl', result && !result.ok && 'border-destructive/50')} role="status" data-testid="main-action-result">
           {working ? (
