@@ -32,3 +32,8 @@
 **Direction chosen.** Title "Question from <session>" with the mission as the source line; options stacked full-width and wrapping (previously a wrapping row); the snooze button is worded "Answer later" (says the question is kept) beside Send; "1 of N" with prev/next kept (compact, fits a header, Esc/arrows). No step dots: N is the number of unrelated questions, not a flow.
 
 **21st.dev.** Free `search` only: Modal Dialog https://21st.dev/@boardui/components/modal, Alert Dialog https://21st.dev/@shadcn/components/alert-dialog, Stepper https://21st.dev/@originui/components/stepper. Nothing fetched: the app already has `dialogPanel` + `Button` in the same shadcn style, so these confirm the structure but add no code.
+
+## Follow-up: focus restore and per-question snooze
+- On open the modal remembers `document.activeElement` (e.g. the terminal) and restores it on every close path (answer, snooze, dismiss, answered elsewhere) if still in the DOM.
+- Esc, X, backdrop click and "Answer later" snooze only the question shown; the modal moves on to the next unsnoozed one or closes. "Snooze all (N)" is a separate text link shown only when N > 1. Reopening from the chip/banner clears all snoozes (so there is no separate "forced" mode).
+- Replay checks: snooze-all control present with 2 pending; one snooze leaves the other showing (no pager); second snooze closes; chip reopens.
