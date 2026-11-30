@@ -523,7 +523,7 @@ export function App(): React.JSX.Element {
   }, [needsTotal])
 
   return (
-    <div className={cn('relative grid h-full', showBand && mission && !mainSelected && !dashRoot ? 'grid-rows-[44px_auto_minmax(0,1fr)]' : 'grid-rows-[44px_minmax(0,1fr)]')} style={{ gridTemplateColumns: `${sidebarOpen ? '300px ' : ''}minmax(0,1fr)${dashRoot ? '' : ` ${side.width}px`}` }}>
+    <div className={cn('relative grid h-full', 'grid-rows-[44px_auto_minmax(0,1fr)]')} style={{ gridTemplateColumns: `${sidebarOpen ? '300px ' : ''}minmax(0,1fr)${dashRoot ? '' : ` ${side.width}px`}` }}>
       {mergeNotice && (
         <div className={cn('absolute left-1/2 z-50 flex max-w-xl -translate-x-1/2 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs shadow-lg', 'bottom-3')} data-testid="merge-notice" role="status">
           <span className="min-w-0 break-words">{mergeNotice}</span>
@@ -674,8 +674,10 @@ export function App(): React.JSX.Element {
           />
         )}
       </header>
+      {/* One always-present auto row for every top-level banner: empty it is 0px tall, so a banner can never push the panes out of the 1fr row. */}
+      <div className="col-span-full row-start-2 min-w-0" data-testid="banner-row">
       {showBand && mission && !mainSelected && !dashRoot && (
-        <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
+        <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs')} data-testid="ready-band" role="status">
           <CircleCheck className="size-4 shrink-0 text-done" />
           <span className="min-w-0 truncate" title={`All leads are done. ${readyChecks(mission).text}`}>
             <span className="font-medium">All leads are done.</span> <span className="text-muted-foreground">{readyChecks(mission).text}</span>
@@ -690,6 +692,7 @@ export function App(): React.JSX.Element {
       )}
 
       <SinceAway missions={missions} onSelect={jumpToAgent} />
+      </div>
 
       {sidebarOpen && <Sidebar
         spaces={spaces}
