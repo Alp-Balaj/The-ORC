@@ -348,6 +348,8 @@ export function App(): React.JSX.Element {
   const isOnOrc = (m: MissionView): boolean => !m.mergedToMain && !!m.integrated && m.integrated.integrationCommit === m.integrationCommit
   // Missions in this repo whose work is on the ORC branch, waiting for Merge to main.
   const onOrc = mission ? missions.filter((m) => m.repoPath === mission.repoPath && isOnOrc(m)).length : 0
+  // Integrate is the filled button while this mission is ready to integrate; Merge to main takes over once the ORC branch has something to merge.
+  const integrateReady = !!mission && ready && !mission.mergedToMain && !(mission.integrated && isOnOrc(mission))
   const roots = [...spaces.map((s) => s.root), ...missions.map((m) => m.repoPath)].filter((r, i, a) => a.indexOf(r) === i)
   // A repo disconnected while its dashboard or main session was open: fall back to the next repo (or the empty state).
   useEffect(() => {
@@ -492,8 +494,6 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     document.title = needsTotal > 0 ? `(${needsTotal}) The ORC` : 'The ORC'
   }, [needsTotal])
-  const working = shown.filter((a) => a.status === 'working' || a.status === 'starting').length
-  const doneCount = shown.filter((a) => a.status === 'done' || a.merge === 'merged').length
   const warnAt = spaces.length > 0 ? Math.min(...spaces.map((s) => s.usageThreshold)) : 80
   const needsLabel = [
     needsYou > 0 && `${needsYou} need${needsYou === 1 ? 's' : ''} you`,
@@ -501,7 +501,6 @@ export function App(): React.JSX.Element {
   ].filter(Boolean).join(' · ')
   // Waiting on you across missions (any reason: question, approval, review, stuck). The header chip and the since-away strip jump here.
   const waitingList = useMemo(() => waitingItems(missions), [missions])
-  const runningCount = useMemo(() => missions.filter((m) => m.state === 'running').reduce((n, m) => n + m.agents.filter((a) => a.role === 'worker' && agentHumanStatus(a).state === 'running').length, 0), [missions])
   const jumpToAgent = (tid: string): void => {
     selectAgent(tid)
     const a = missions.flatMap((m) => m.agents).find((x) => x.terminalId === tid)
@@ -669,7 +668,7 @@ export function App(): React.JSX.Element {
                 ? { testId: 'resume-mission', label: 'Resume mission', icon: <Play />, title: 'Release held merges and messages', onSelect: () => void window.orc.resumeMission(mission.id) }
                 : { testId: 'pause-mission', label: 'Pause mission', icon: <Pause />, title: 'Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent.', disabled: mission.state !== 'running', onSelect: () => void window.orc.pauseMission(mission.id) },
               ...(missionApp ? [{ testId: 'open-app', label: 'Show app terminal', icon: <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />, title: "Show the app's terminal", active: view === 'app', onSelect: () => setView(view === 'app' ? 'terminal' : 'app') }] : []),
-              ...(missionApp?.status === 'running' ? [{ testId: 'stop-app', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }] : []),
+              ...(missionApp?.status === 'running' ? [{ testId: 'stop-app-menu', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }] : []),
               { testId: 'stop-mission', label: 'Stop mission', icon: <Square />, title: 'End every session in this mission. Worktrees are kept.', disabled: mission.state === 'stopped', destructive: true, onSelect: () => void window.orc.stopMission(mission.id) }
             ]}
           />
@@ -919,7 +918,7 @@ export function App(): React.JSX.Element {
               <>
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant={integrateReady ? 'default' : 'outline'}
                   disabled={!canMerge}
                   onClick={() => setView('merge')}
                   data-testid="open-merge"
@@ -930,6 +929,7 @@ export function App(): React.JSX.Element {
                 </Button>
                 <Button
                   size="sm"
+                  variant={onOrc > 0 && !integrateReady ? 'default' : 'outline'}
                   disabled={onOrc === 0}
                   onClick={() => setView('main-merge')}
                   data-testid="open-main-merge"
