@@ -4,7 +4,7 @@ import { guardWindow, openExternal } from './open-external.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import type { AutopilotPatch, MissionView, PermissionMode, StartMissionRequest } from '../shared/types.ts'
+import type { AutopilotPatch, MainToolSettings, MissionView, PermissionMode, StartMissionRequest } from '../shared/types.ts'
 import { isMainSessionTerminal, mainSessionTerminalId } from '../shared/types.ts'
 import type { SpacePatch } from '../preload/index.ts'
 import { ControlServer } from './control-server.ts'
@@ -12,6 +12,8 @@ import { HistoryIndex } from './history-index.ts'
 import { renameOver } from './rename-over.ts'
 import { Missions } from './missions.ts'
 import { MainSession } from './main-session.ts'
+import { MainConfirms, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
+import * as missionGit from './mission-git.ts'
 import { startStatusPoller } from './agent-status.ts'
 import { runSmoke } from './smoke.ts'
 import { fakeLauncher } from './smoke-replay.ts'
@@ -106,6 +108,11 @@ const missions = new Missions(terminals, (views) => {
   notifier.onMissions(views)
 })
 const appRunner = new AppRunner(terminals, (run) => send('app:changed', run))
+/** Main-session tools that the human must confirm in the app (merge_to_main, push). */
+const mainConfirms = new MainConfirms((r) => send('main-confirm:changed', r))
+function mainToolSettingsFile(): string {
+  return join(app.getPath('userData'), 'main-tool-settings.json')
+}
 missions.gateCommandFor = (repo) => spaces.gateCommand(repo)
 missions.autoIntegrateFor = (repo) => spaces.autoIntegrate(repo)
 missions.briefPreambleFor = (repo) => spaces.briefPreamble(repo)
@@ -274,7 +281,51 @@ const control = new ControlServer({
   listMissions: (c) => {
     const main = mainByTerminal(c)
     if (!main) return 'list_missions: refused. Only a repo\'s main session lists missions.'
-    return missionsText(main.repoPath)
+    return `${missionsText(main.repoPath)}\n\n${missionsSummary(missions.views())}`
+  },
+  missionsSummary: (c) => {
+    if (!mainByTerminal(c)) return 'missions_summary: refused. Only a repo\'s main session reads the summary.'
+    return missionsSummary(missions.views())
+  },
+  mergeToMain: async (c) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'merge_to_main: refused. Only a repo\'s main session merges to main.'
+    const repo = main.repoPath
+    if (!readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
+      const diff = await missions.orcDiff(repo)
+      const ok = await mainConfirms.requestConfirm({
+        tool: 'merge_to_main',
+        title: `Merge to main in ${basename(repo)}?`,
+        detail: diff
+          ? [`${diff.head} into ${diff.base}`, `${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files.length} file${diff.files.length === 1 ? '' : 's'}`]
+          : ['The ORC branch into main']
+      })
+      if (!ok) return 'cancelled by human'
+    }
+    return (await mergeMainNow(repo)).message
+  },
+  pushBranch: async (c, branch) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'push: refused. Only a repo\'s main session pushes.'
+    const repo = main.repoPath
+    const target = await missions.pushTarget(repo)
+    if (!target) return 'push: the repo is unavailable.'
+    if (!target.remote) return 'push: no remote configured. Add one with `git remote add origin <url>`.'
+    const name = branch ?? target.branch
+    const isMain = name === target.branch
+    if (!readMainToolSettings(mainToolSettingsFile()).skipPushConfirm) {
+      const ok = await mainConfirms.requestConfirm({
+        tool: 'push',
+        title: `Push ${name} to ${target.remote}?`,
+        detail: [
+          `Branch ${name} to remote ${target.remote}`,
+          isMain && target.ahead != null ? `${target.ahead} commit${target.ahead === 1 ? '' : 's'} ahead of the remote` : 'Commits ahead: not counted for this branch'
+        ]
+      })
+      if (!ok) return 'cancelled by human'
+    }
+    const r = isMain ? await missions.pushMain(repo) : await missionGit.pushBranch(repo, name)
+    return r.message
   },
   startMission: async (c, repoPath, name, brief) => {
     const main = mainByTerminal(c)
@@ -463,11 +514,16 @@ ipcMain.handle('missions:run-gate', (_e, id: string) => {
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
 ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))
 ipcMain.handle('orc:diff', (_e, repo: string) => missions.orcDiff(repo))
-ipcMain.handle('orc:merge-to-main', async (_e, repo: string) => {
+ipcMain.handle('orc:merge-to-main', (_e, repo: string) => mergeMainNow(repo))
+/** Merge to main: the owner's button and the merge_to_main tool both run this. */
+async function mergeMainNow(repo: string): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[] }> {
   // Merged missions' worktrees are removed after the merge; on Windows a running app would hold one open.
   for (const m of missions.views()) if (m.repoPath === repo && m.integrated && !m.mergedToMain) await appRunner.stopFor(m.id)
   return missions.mergeToMain(repo)
-})
+}
+ipcMain.handle('main-confirm:answer', (_e, id: string, ok: boolean) => mainConfirms.answer(id, ok))
+ipcMain.handle('main-tool-settings:get', () => readMainToolSettings(mainToolSettingsFile()))
+ipcMain.handle('main-tool-settings:set', (_e, s: MainToolSettings) => writeMainToolSettings(mainToolSettingsFile(), s))
 ipcMain.handle('orc:update-from-main', (_e, repo: string) => missions.updateFromMain(repo))
 ipcMain.handle('github:status', () => githubStatus())
 ipcMain.handle('github:connect', () => githubConnect())
