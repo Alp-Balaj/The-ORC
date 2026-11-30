@@ -38,7 +38,7 @@ function Row({ label, children, title, testId }: { label: string; children: Reac
 }
 
 /** One muted header button that opens a popover with the per-mission config readouts and app-wide settings. */
-export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }: { mission: MissionView | null; warnAt: number; onShortcuts: () => void; onAccounts: () => void }): React.JSX.Element {
+export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts, onRules }: { mission: MissionView | null; warnAt: number; onShortcuts: () => void; onAccounts: () => void; onRules: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -169,6 +169,9 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
           <div className="px-1.5 pt-1">
             <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" title={withHint('Keyboard shortcuts', 'shortcuts')} data-testid="open-shortcuts" onClick={() => { setOpen(false); onShortcuts() }}>
               <Keyboard /> Keyboard shortcuts
+            </Button>
+            <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" data-testid="open-rules" onClick={() => { setOpen(false); onRules() }}>
+              Rules
             </Button>
             <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" data-testid="open-accounts" onClick={() => { setOpen(false); onAccounts() }}>
               <UserRound /> Accounts

@@ -38,6 +38,8 @@ export interface ControlHandlers {
 export type CallerRole = 'coordinator' | 'worker' | 'main'
 
 export interface ServerHandlers extends ControlHandlers {
+  /** Coordinator only: suggests a change to the global rules file; the human accepts or dismisses it. */
+  suggestRule(caller: string, input: { op: unknown; line?: unknown; text?: unknown; why?: unknown }): string
   /** The caller's role, or null when it cannot be resolved (then all tools are offered). */
   roleOf(caller: string): CallerRole | null
   /** Full-text search over the caller's mission records and its repo's docs/. */
@@ -80,7 +82,7 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 /** Tools each role sees (fewer definitions = fewer tokens per turn). Runtime checks in the
  *  handlers stay as a backstop. A null role (unresolvable caller) gets every tool. */
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
-  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue']),
+  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
   worker: new Set(['report_done', 'ask_human', 'search_history']),
   main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission'])
 }
@@ -157,6 +159,20 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       }
     },
     async ({ summary, workers }) => text(h.proposeSplit(caller, summary, workers))
+  )
+  server.registerTool(
+    'suggest_rule',
+    {
+      description:
+        'Coordinator only: suggest a line for the global rules file that every session reads (max 10 lines). op add appends; replace/drop need the line number. Returns "pending" at once; The human accepts or dismisses it, and a [The ORC] message follows. Never assume the rule is saved until then.',
+      inputSchema: {
+        op: z.enum(['add', 'replace', 'drop']),
+        line: z.number().int().min(1).max(10).optional().describe('Current line number (replace, drop)'),
+        text: z.string().max(400).optional().describe('The rule, one line (add, replace)'),
+        why: z.string().max(300).optional().describe('Why, one line')
+      }
+    },
+    async (input) => text(h.suggestRule(caller, input))
   )
   server.registerTool(
     'integrate_mission',
