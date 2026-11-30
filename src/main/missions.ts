@@ -1,3 +1,4 @@
+import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -1681,7 +1682,7 @@ export class Missions implements ControlHandlers {
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
         ownStatusLine: ownerStatusLine(agent.cwd),
-        systemPrompt: o.systemPrompt,
+        systemPrompt: withGlobalRules(o.systemPrompt, claudeAccounts.configDirForMission(mission.id)),
         firstPrompt: o.firstPrompt,
         // The coordinator reads earlier missions' records, which live outside the repo.
         readDirs: agent.role === 'coordinator' ? [this.recordsDirFor(mission.repoPath)].filter((d): d is string => !!d) : []
