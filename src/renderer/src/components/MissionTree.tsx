@@ -3,10 +3,12 @@ import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant
 import '@xyflow/react/dist/style.css'
 import { Check, ChevronRight, Circle, CircleDashed, Crown, Hourglass, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
+import { agentHumanStatus, type HumanStatus } from '../../../shared/comms'
 import { layoutStacked, leadColumns, stackSizes } from '../../../shared/tree-layout'
 import { cn, formatTokens } from '../lib/utils'
 import { IntegratedBadge, useIntegratedFor } from './IntegratedBadge'
-import { StatusDot, statusLabel } from './AgentCard'
+import { StatusDot } from './AgentCard'
+import { StatusPill } from './StatusPill'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
 /** `tab`: this node is the one stop in the tree that Tab reaches (roving tabindex). `level`: 1 coordinator, 2 lead, 3+ workers. `kids`: children shown under it. */
@@ -60,16 +62,6 @@ const barColor: Record<AgentView['status'], string> = {
   exited: 'bg-exited'
 }
 
-const labelColor: Record<AgentView['status'], string> = {
-  starting: 'text-muted-foreground',
-  working: 'text-working',
-  waiting: 'text-waiting',
-  idle: 'text-muted-foreground',
-  'needs-you': 'text-needs',
-  done: 'text-done',
-  exited: 'text-exited-foreground'
-}
-
 function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element {
   const a = data.agent
   const integrated = useIntegratedFor(a.name)
@@ -92,7 +84,8 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
   const crashed = a.exitKind === 'crashed'
   // Display only: a coordinator whose leads are still going shows as waiting (data-status is unchanged).
   const shown: AgentStatus = data.leadsBusy ? 'waiting' : a.status
-  const state = crashed ? 'crashed' : data.leadsBusy ? 'waiting on leads' : statusLabel[a.status]
+  const human: HumanStatus = data.leadsBusy ? { state: 'running', reason: 'leads', label: 'Waiting on leads' } : agentHumanStatus(a)
+  const state = human.label
   const tokens = a.tokens > 0 ? formatTokens(a.tokens) : '—'
   const counter = data.progress ? `${data.progress.done}/${data.progress.total} ${data.progress.noun} done` : null
   const counterWords = data.progress ? `${data.progress.done} of ${data.progress.total} ${data.progress.noun} done` : null
@@ -137,7 +130,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           <span className="flex min-w-0 flex-1 flex-col">
             <span title={a.name} className="truncate text-[11.5px] font-medium leading-tight">{middle(data.label, 17)}</span>
             <span className="flex items-center gap-1.5 text-[10.5px] leading-tight">
-              <span className={cn('truncate', crashed ? 'text-destructive' : labelColor[shown])}>{state}</span>
+              <StatusPill status={human} className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
               <span className="ml-auto shrink-0 tabular-nums text-faint">{tokens}</span>
             </span>
           </span>
@@ -181,7 +174,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
       {!far && (
         <>
           <div className="mt-1 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight">
-            <span className={cn('truncate', crashed ? 'text-destructive' : labelColor[shown])}>{state}</span>
+            <StatusPill status={human} className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
             <span className="ml-auto shrink-0 tabular-nums text-faint" data-testid="tokens">{tokens}</span>
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight text-muted-foreground">

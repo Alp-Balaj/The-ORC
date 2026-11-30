@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowLeft, Bot, Check, CheckCircle2, CircleDashed, GitMerge, ListChecks, Upload, Loader2, Play, ShieldCheck, Undo2, X, XCircle } from 'lucide-react'
-import type { DiffView as Diff, MissionView, SpaceView } from '../../../shared/types'
+import { AlertTriangle, ArrowLeft, Bot, Check, CheckCircle2, CircleDashed, GitMerge, ListChecks, Upload, Loader2, Play, Send, ShieldCheck, Undo2, X, XCircle } from 'lucide-react'
+import type { AgentView, DiffView as Diff, MissionView, SpaceView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { emitShortcut } from '../lib/shortcuts'
 import { DiffView } from './DiffView'
@@ -88,11 +88,26 @@ function DiffStats({ diff }: { diff: Diff | null }): React.JSX.Element | null {
   )
 }
 
+/** The worker's report as Done / Left / Needs from you; falls back to the plain done summary. */
+function ReportBlocks({ a }: { a: AgentView }): React.JSX.Element | null {
+  if (!a.report) {
+    return a.doneSummary ? <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground" data-testid="report-fallback">{a.doneSummary}</p> : null
+  }
+  return (
+    <div className="grid max-w-3xl gap-1.5 text-sm leading-relaxed" data-testid="report-blocks">
+      <div className="flex gap-2"><span className="w-[7.5rem] shrink-0 font-medium text-foreground">Done</span><span className="min-w-0 break-words text-muted-foreground">{a.report.done}</span></div>
+      {a.report.left && <div className="flex gap-2"><span className="w-[7.5rem] shrink-0 font-medium text-foreground">Left</span><span className="min-w-0 break-words text-muted-foreground">{a.report.left}</span></div>}
+      {a.report.needsFromHuman && <div className="flex gap-2 text-needs"><span className="w-[7.5rem] shrink-0 font-medium">Needs from you</span><span className="min-w-0 break-words">{a.report.needsFromHuman}</span></div>}
+    </div>
+  )
+}
+
 /** Checkpointed: one worker's diff, approve or send back. */
 export function ReviewScreen({ mission, agent, onBack }: { mission: MissionView; agent: string; onBack: () => void }): React.JSX.Element {
   const a = mission.agents.find((x) => x.name === agent)
   const { diff, error: diffError, loading } = useDiff(() => window.orc.workerDiff(mission.id, agent), [mission.id, agent, a?.merge])
   const [note, setNote] = useState('')
+  const [changesNote, setChangesNote] = useState('')
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="review-screen">
       <div className="flex items-start gap-2 px-4 pt-3 pb-2.5">
@@ -102,11 +117,11 @@ export function ReviewScreen({ mission, agent, onBack }: { mission: MissionView;
             <span className="text-lg font-semibold">Review {agent}</span>
             {a?.branch && <Badge variant="outline">{a.branch}</Badge>}
           </div>
-          {a?.doneSummary && <p className="mt-1 line-clamp-2 max-w-3xl text-sm leading-relaxed text-muted-foreground" title={a.doneSummary}>{a.doneSummary}</p>}
           <div className="mt-1"><DiffStats diff={diff} /></div>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col px-4 pb-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-4 pb-3">
+        {a && <ReportBlocks a={a} />}
         <DiffArea diff={diff} error={diffError} loading={loading} empty="No diff to show." />
       </div>
       {a?.merge === 'review' ? (
@@ -120,6 +135,19 @@ export function ReviewScreen({ mission, agent, onBack }: { mission: MissionView;
             </>
           )}
           <Button className="ml-auto" onClick={() => void window.orc.approveWorker(mission.id, agent).then(onBack)} data-testid="approve-worker"><GitMerge /> Approve and merge into integration</Button>
+        </div>
+      ) : a && a.status !== 'exited' ? (
+        <div className="flex items-center gap-2 border-t border-border bg-background px-4 py-2.5">
+          <span className="shrink-0 text-sm text-faint">State: {a.merge ?? 'not reported yet'}</span>
+          <Input placeholder="What should change?" value={changesNote} onChange={(e) => setChangesNote(e.target.value)} className="max-w-md flex-1" data-testid="changes-note" />
+          <Button
+            variant="outline"
+            disabled={!changesNote.trim()}
+            data-testid="request-changes"
+            onClick={() => void window.orc.requestChanges(mission.id, agent, changesNote.trim()).then(() => { setChangesNote(''); onBack() })}
+          >
+            <Undo2 /> Request changes
+          </Button>
         </div>
       ) : (
         <div className="border-t border-border bg-background px-4 py-2.5 text-sm text-faint">{a ? `State: ${a.merge ?? 'not reported yet'}` : `${agent} is no longer in this mission.`}</div>
@@ -150,6 +178,8 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
   const [gateCmd, setGateCmd] = useState(space?.gateCommand ?? '')
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  /** The verifier run (its `at`) whose findings were sent to the lead. */
+  const [findingsSentFor, setFindingsSentFor] = useState<number | null>(null)
   useEffect(() => setGateCmd(space?.gateCommand ?? ''), [space?.gateCommand])
 
   const v = mission.verifier
@@ -280,6 +310,18 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
               <>
                 {stale && <StaleNote>About an older integration commit</StaleNote>}
                 {v.report && <pre tabIndex={0} className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring border border-border bg-panel p-2 text-sm leading-relaxed text-foreground" data-testid="verifier-report">{v.report}</pre>}
+                <div className="mt-1.5 flex items-center justify-end gap-2">
+                  {findingsSentFor === v.at && <span className="text-sm text-working" role="status">Sent</span>}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={v.status === 'running' || !v.report.trim()}
+                    onClick={() => void window.orc.sendVerifierFindings(mission.id, null).then(() => setFindingsSentFor(v.at))}
+                    data-testid="send-verifier-findings"
+                  >
+                    <Send /> Send findings to lead
+                  </Button>
+                </div>
                 <div className="mt-1.5 truncate font-mono text-2xs text-faint" title="sha256 of the pinned template / of the full prompt">template {v.templateHash.slice(0, 12)} · prompt {v.promptHash.slice(0, 12)}</div>
               </>
             ) : (
