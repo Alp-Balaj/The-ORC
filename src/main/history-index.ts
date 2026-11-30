@@ -21,6 +21,15 @@ interface Chunk {
   date: string
 }
 
+export interface SearchRow {
+  kind: string
+  label: string
+  date: string
+  path: string
+  snip: string
+  rank: number
+}
+
 const RECORD_FILE = /^(\d{4}-\d{2}-\d{2}) - (.+)\.md$/
 /** Recency boost for records (docs keep plain bm25): score = -bm25 * (1 + RECORD_BOOST) * decay,
  *  decay = DECAY_FLOOR + (1 - DECAY_FLOOR) * 0.5^(ageDays / HALF_LIFE_DAYS). */
@@ -56,7 +65,8 @@ export class HistoryIndex {
     return db
   }
 
-  search(o: HistorySearchOptions): string {
+  /** `collect`, when given, receives the ranked rows (the History browser renders them; same ranking, no second engine). */
+  search(o: HistorySearchOptions, collect?: SearchRow[]): string {
     try {
       const terms = queryTerms(o.query)
       if (terms.length === 0)
@@ -93,6 +103,7 @@ export class HistoryIndex {
         .slice(0, limit)
         .map((x) => x.r)
 
+      collect?.push(...rows)
       const scope = recordsDir ? 'records + docs' : 'docs only, no records folder'
       const q = o.query.trim().replace(/\s+/g, ' ')
       if (rows.length === 0)

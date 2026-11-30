@@ -1,5 +1,6 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 
 export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
@@ -113,6 +114,10 @@ const api = {
   autopilotSet: (root: string, patch: AutopilotPatch): Promise<void> => ipcRenderer.invoke('autopilot:set', root, patch),
   planUsage: (): Promise<PlanUsageView | null> => ipcRenderer.invoke('usage:get'),
   onPlanUsage: (cb: (u: PlanUsageView | null) => void) => listen<[PlanUsageView | null]>('usage:changed', cb),
+  /** History browser: records + docs/history of one repo, one file, and BM25 search over them. */
+  historyList: (repo: string): Promise<HistoryList> => ipcRenderer.invoke('history:list', repo),
+  historyRead: (repo: string, file: string): Promise<HistoryDetail | null> => ipcRenderer.invoke('history:read', repo, file),
+  historySearch: (repo: string, query: string): Promise<HistoryHit[]> => ipcRenderer.invoke('history:search', repo, query),
   replay: (id: string): Promise<string> => ipcRenderer.invoke('terminal:replay', id),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   copyText: (text: string): void => clipboard.writeText(text),
