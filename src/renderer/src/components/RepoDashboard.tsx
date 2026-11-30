@@ -4,6 +4,10 @@ import { shownAgents, type MainSessionView, type MissionView, type QueueItem, ty
 import { agentTier, missionAttention, tierBg, type Tier } from '../lib/attention'
 import { ago, cn, formatTokens } from '../lib/utils'
 import { StatusDot, statusLabel } from './AgentCard'
+import { DetailPanel, type Selection } from './overview/DetailPanel'
+import { GitGraph } from './overview/GitGraph'
+import { useOverviewLog, useRecords } from './overview/data'
+import { RecentMissions } from './overview/RecentMissions'
 import { Button } from './ui/button'
 
 const sectionTitle = 'mb-2 section-title'
@@ -67,6 +71,9 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
   const orcBranch = ms.find((m) => m.integrated)?.baseBranch ?? null
   const totalTokens = ms.reduce((n, m) => n + m.tokens, 0)
   const waiting = waitingItems(ms)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const log = useOverviewLog(root)
+  const records = useRecords(root)
 
   const mainLive = !!main && main.status !== 'off' && main.status !== 'exited'
   const mainDot = main && main.status !== 'off' ? main.status : 'exited'
@@ -103,7 +110,7 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="repo-dashboard">
-      <div className="mx-auto w-full max-w-3xl px-6 py-6">
+      <div className="mx-auto w-full max-w-6xl px-6 py-6">
         <header className="flex items-start gap-3 pb-5">
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold tracking-tight">{name}</h2>
@@ -156,15 +163,49 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
               )}
             </section>
 
-            <section className="border-t py-4" data-testid="dash-missions">
-              <h3 className={sectionTitle}>Missions</h3>
-              <div className="-mx-1.5">
-                {group('Running', runningMs)}
-                {group('Stopped', stoppedMs)}
-                {group('Merged to main', mergedMs)}
-              </div>
-            </section>
           </>
+        )}
+
+        {runningMs.length > 0 && (
+          <section className="border-t py-4" data-testid="dash-running">
+            <h3 className={sectionTitle}>Running now<span className="ml-1.5 tabular-nums text-muted-foreground">{runningMs.length}</span></h3>
+            <div className="-mx-1.5">
+              {runningMs.map((m) => (
+                <button key={m.id} type="button" onClick={() => onOpenMission(m.id)}
+                  className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md px-1.5 py-1.5 text-left text-[13px] transition-colors hover:bg-accent">
+                  <span className="size-1.5 shrink-0 rounded-full bg-working" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
+                  <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">{m.agents.filter((a) => a.status !== 'done' && a.status !== 'exited').length} live</span>
+                  <span className="w-12 shrink-0 text-right text-[11px] tabular-nums text-faint">{m.tokens > 0 ? formatTokens(m.tokens) : ''}</span>
+                  <span className="w-16 shrink-0 text-right text-[11px] text-faint">{ago(m.createdAt)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <div className="grid items-start gap-6 border-t py-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <GitGraph log={log} selectedSha={selection?.kind === 'commit' ? selection.sha : null}
+            onSelect={(sha) => setSelection({ kind: 'commit', sha })} />
+          <div className="min-w-0">
+            {selection ? (
+              <DetailPanel root={root} selection={selection} missions={ms} commits={log.commits} records={records}
+                onSelect={setSelection} onClose={() => setSelection(null)} onOpenMission={onOpenMission} onOpenHistory={onOpenHistory} />
+            ) : (
+              <RecentMissions missions={ms} records={records} onSelect={(id) => setSelection({ kind: 'mission', id })} />
+            )}
+          </div>
+        </div>
+
+        {ms.length > 0 && (
+          <section className="border-t py-4" data-testid="dash-missions">
+            <h3 className={sectionTitle}>Missions</h3>
+            <div className="-mx-1.5">
+              {group('Running', runningMs)}
+              {group('Stopped', stoppedMs)}
+              {group('Merged to main', mergedMs)}
+            </div>
+          </section>
         )}
 
         <section className="border-t py-4" data-testid="dash-backlog">
