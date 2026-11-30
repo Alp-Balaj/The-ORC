@@ -7,7 +7,7 @@ import { DiffView } from './DiffView'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { openIntegrations } from './IntegrationTimeline'
+import { openIntegrations, AheadOfMainNote } from './IntegrationTimeline'
 
 /** Plan check: the coordinator's proposed split, waiting for the human. */
 export function SplitPanel({ mission }: { mission: MissionView }): React.JSX.Element | null {
@@ -207,6 +207,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold">Integrate {mission.name} into the ORC branch</span>
             <Badge variant="outline">integration/{mission.name}</Badge>
+            <AheadOfMainNote mission={mission} />
             <Button size="sm" variant="ghost" onClick={() => openIntegrations(mission.id)} data-testid="open-integrations"><GitMerge /> Integrations ({mission.integrations.length})</Button>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -399,6 +400,7 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold">Merge the ORC branch into {main}</span>
             <Badge variant="outline">{OrcBranch}</Badge>
+            {ready.map((m) => <AheadOfMainNote key={m.id} mission={m} />)}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
             <DiffStats diff={diff} />

@@ -15,3 +15,11 @@ App.tsx next to QuestionModal (header untouched). Entry points: the integrated b
 "Integrations (N)" button on the Integrate screen (reaches the empty state).
 **Replay:** shots `replay-integrations-empty|one|several-ahead` (fake shas, so the diff pane shows git's error there).
 Mobbin refs: Cloudflare Version History, Framer Versions, Railway Active/History, Vercel Current badge.
+
+## Verifier fixes
+- **Ahead of main outside the dialog:** `AheadOfMainNote` (IntegrationTimeline.tsx) on the Integrate screen header and the Merge-to-main screen header; badge `inMainBehind` now adds "ORC branch is ahead of main" to its tooltip and `data-ahead-of-main`. Header JSX untouched.
+- **inMain from git:** after Merge to main, every entry in the repo is checked with `git merge-base --is-ancestor` (`isOnBranch`).
+- **Diff base:** `diffIntegration(prev sha | first parent | empty for a root commit)`, used for the counts and the dialog.
+- **Diff errors:** `entry.diffError` + console.error; dialog shows "Diff unavailable: …".
+- **Verifier chip:** PASS green, CONCERNS amber, anything else red. Badge: click/Enter/Space stop propagation.
+- **Replay:** real DOM assertions (3 rows, Latest on first, ahead flag, warn chip); shots `replay-integrate-screen-ahead-of-main` and `replay-integrations-real-diff` use a real git integration. Legacy label "recorded before the history existed" stays in the summary.
