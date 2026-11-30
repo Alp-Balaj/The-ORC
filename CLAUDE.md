@@ -6,9 +6,9 @@ into. The coordinator splits the work among its own Claude Code subagents, which
 shared mission worktree (built for fast, continuous delivery: no tests unless asked). There are no
 team-lead sessions.
 
-- **The plan is `docs/PLAN.md`.** Read it before designing anything.
-- **Where the build stands, and what's next, is `docs/HANDOFF.md`.** Read it at the start of every
-  session (it's short: current state only). History lives in `docs/history/*.md`.
+- **The plan is `docs/PLAN.md`; where the build stands is `docs/HANDOFF.md`.** Don't read either by
+  default. Read them only when your brief asks, or the task is a design change. History lives in
+  `docs/history/*.md`.
 - **Search before reading in full:** `mcp__orc__search_history` indexes `docs/**/*.md` by section; use it before opening `docs/history/` or `docs/PLAN.md` whole.
 
 ## Commands
