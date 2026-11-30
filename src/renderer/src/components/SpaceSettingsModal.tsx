@@ -22,6 +22,7 @@ function wholeError(value: string, min: number, max: number): string | null {
 
 /** Per-space settings. Saves with one updateSpace call; stays open with the error if the save fails. */
 export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { space: SpaceView; onClose: () => void; onRerunOnboarding: () => void }): React.JSX.Element {
+  const [preamble, setPreamble] = useState(space.briefPreamble ?? '')
   const [gate, setGate] = useState(space.gateCommand ?? '')
   const [run, setRun] = useState(space.runCommand ?? '')
   const [records, setRecords] = useState(space.recordsDir ?? '')
@@ -111,6 +112,7 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
         maxParallel: Number(parallel),
         notifications: notify,
         autoIntegrate: autoInt,
+        briefPreamble: preamble,
         idleStopMinutes: Number(idleStop)
       })
       onClose()
@@ -157,6 +159,10 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                       </Button>
                     )}
                   </div>
+                </Field>
+                <Field id="ss-preamble" label="Space notes" optional hint="Short notes added to the top of every brief in this space. Your repo's CLAUDE.md remains the main home for project rules.">
+                  <textarea id="ss-preamble" rows={4} maxLength={1000} value={preamble} onChange={(e) => setPreamble(e.target.value)} className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="brief-preamble" />
+                  <div className="text-right text-xs text-muted-foreground">{preamble.length}/1000</div>
                 </Field>
               </Section>
 
