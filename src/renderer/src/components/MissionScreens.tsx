@@ -175,7 +175,7 @@ export const OrcBranch = 'orc-integration'
 /** Integrate: the mission's combined diff, the gate, the Verifier, and the button that merges it
  *  into the repo's ORC branch. Merge to main (OrcMergeScreen) later brings the ORC branch to main. */
 export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: MissionView; space: SpaceView | undefined; onBack: () => void; onRemoved?: () => void }): React.JSX.Element {
-  const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit])
+  const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.integrated?.commit, mission.integrations.length, mission.merged.length])
   const [gateCmd, setGateCmd] = useState(space?.gateCommand ?? '')
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, setBusy] = useState(false)

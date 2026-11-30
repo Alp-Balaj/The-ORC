@@ -610,7 +610,7 @@ export class Missions implements ControlHandlers {
     const mission = this.missions.get(missionId)
     // After Merge to main the integration branch is deleted.
     if (!mission || mission.merged.length === 0 || mission.mergedToMain) return null
-    return this.git.combinedDiff(mission.repoPath, mission.name, mission.baseBranch)
+    return this.git.combinedDiff(mission.repoPath, mission.name, mission.baseBranch, mission.integrations[0]?.commit)
   }
 
   /** Runs the space's gate command on the merged result. */
@@ -658,7 +658,7 @@ export class Missions implements ControlHandlers {
   private async verifyNow(missionId: string): Promise<void> {
     const mission = this.missions.get(missionId)
     if (!mission || mission.merged.length === 0) return
-    const diff = await this.git.combinedDiff(mission.repoPath, mission.name, mission.baseBranch)
+    const diff = await this.git.combinedDiff(mission.repoPath, mission.name, mission.baseBranch, mission.integrations[0]?.commit)
     mission.verifier = { status: 'running', report: '', templateHash, promptHash: '', at: Date.now(), integrationCommit: mission.integrationCommit }
     this.emit()
     const r = await this.verify({
