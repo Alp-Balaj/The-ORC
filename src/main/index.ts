@@ -243,6 +243,9 @@ function missionsText(repoPath: string): string {
       : m.integrated
         ? `integrated into the ORC branch (${m.integrated.commit.slice(0, 8)})`
         : 'not integrated into the ORC branch'
+    const latest = m.integrations[m.integrations.length - 1]
+    const ahead = m.integrations.filter((e) => !e.inMain).length
+    out.push(`integrations: ${m.integrations.length}${latest ? ` | latest #${latest.n} ${latest.commit.slice(0, 8)} at ${new Date(latest.at).toISOString()}${latest.inMain ? ', in main' : ahead ? `, ${ahead} not in main yet` : ''}: ${latest.summary}` : ''}`)
     out.push(`integration: ${integration}${m.integrateError ? `; last integration failed: ${m.integrateError.message}` : ''}`)
     out.push(`gate: ${m.gate ? (m.gate.running ? 'running' : m.gate.ok ? 'passed' : `failed (${m.gate.command})`) : 'not run'} | verifier: ${m.verifier?.status ?? 'not run'}`)
     if (m.split?.status === 'pending') out.push('plan: the split waits for the owner to approve it')
@@ -546,6 +549,7 @@ ipcMain.handle('missions:send-verifier-findings', (_e, id: string, agent: string
 ipcMain.handle('missions:answer-question', (_e, id: string, agent: string, answer: string) => missions.answerQuestion(id, agent, answer))
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
 ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))
+ipcMain.handle('missions:integration-diff', (_e, id: string, n: number) => missions.integrationDiff(id, n))
 ipcMain.handle('orc:diff', (_e, repo: string) => missions.orcDiff(repo))
 ipcMain.handle('orc:merge-to-main', (_e, repo: string) => mergeMainNow(repo))
 /** Merge to main: the owner's button and the merge_to_main tool both run this. */

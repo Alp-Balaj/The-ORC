@@ -153,6 +153,8 @@ export interface MissionView {
   /** Coordinator's hold on "ready to integrate" (more requests are coming), or null. */
   readyHold: { reason: string | null; at: number } | null
   integrated: IntegratedView | null
+  /** Every integration into the ORC branch this mission made, oldest first (the latest is `integrated`). */
+  integrations: IntegrationEntry[]
   /** The last integration into the ORC branch that failed (a conflict), until one succeeds. */
   integrateError: { message: string; files: string[]; at: number } | null
   /** An integration into the ORC branch is running (a merge agent may be resolving a conflict). */
@@ -164,6 +166,27 @@ export interface IntegratedView {
   commit: string
   at: number
   integrationCommit: string | null
+}
+
+/** One integration of a mission into the ORC branch. */
+export interface IntegrationEntry {
+  /** 1-based, in order. */
+  n: number
+  commit: string
+  at: number
+  /** The mission's integration commit that went in. */
+  integrationCommit: string | null
+  /** Workers (leads) merged into the mission at that moment, and their branches. */
+  leads: string[]
+  branches: string[]
+  gate: { ok: boolean; command: string } | null
+  verifier: { status: string; verdict: string | null } | null
+  /** Short text: what changed since the previous integration. */
+  summary: string
+  /** Changed files/lines since the previous integration (null until counted, or for migrated entries). */
+  stats: { files: number; added: number; removed: number; commits: number } | null
+  /** On main already (merged to main at or after it). */
+  inMain: boolean
 }
 
 /** A repository the user has opened. Missions belong to the space of their repo. */
