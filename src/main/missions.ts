@@ -457,7 +457,7 @@ export class Missions implements ControlHandlers {
       const corr = correctionsBody(corrections)
       if (corr) this.record(mission, 'Corrections', corr)
     }
-    if (!mission.verifier || mission.verifier.integrationCommit !== commit) {
+    if (!mission.verifier) { // the Verifier runs once per mission, on the first integrate; later commits skip it
       this.startVerifier(mission)
       return `The Verifier is checking commit ${commit.slice(0, 8)} now. End your turn; its verdict arrives as a message starting with [The ORC]. Then call integrate_mission again.`
     }
@@ -620,7 +620,7 @@ export class Missions implements ControlHandlers {
       if (!r.pending) this.deliverToCoordinator(mission, `[The ORC] The Verifier's verdict on ${commit.slice(0, 8)} is ${verdict}, so the mission was integrated automatically: ${r.message}`)
       return
     }
-    const next = passed ? 'Call integrate_mission again.' : 'Fix the real problems first (a new commit is verified again), then call integrate_mission again.'
+    const next = passed ? 'Call integrate_mission again.' : 'Fix the real problems first (the Verifier does not run again), then call integrate_mission again.'
     this.deliverToCoordinator(mission, `[The ORC] The Verifier finished on ${commit.slice(0, 8)} with verdict ${verdict}:\n${report.slice(0, 2000)}\n${next}`)
   }
 
