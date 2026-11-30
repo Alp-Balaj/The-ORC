@@ -900,7 +900,7 @@ export function App(): React.JSX.Element {
           </IntegratedByCoordinator.Provider>
         </div>
         {(mainSelected || (mission && !dashRoot)) && (
-          <div className="@container flex min-w-0 shrink-0 items-center gap-1.5 border-b px-2 py-1.5" data-testid="action-bar">
+          <div className="@container flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5" data-testid="action-bar">
             {mainSelected ? (
               <>
                 {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} appRun={appRun} hasRunCommand={!!spaces.find((s) => s.root === mainRoot)?.runCommand} onMerged={(n, _message, branch) => { setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
