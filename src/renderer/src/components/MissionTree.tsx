@@ -130,7 +130,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           <span className="flex min-w-0 flex-1 flex-col">
             <span title={a.name} className="truncate text-[11.5px] font-medium leading-tight">{middle(data.label, 17)}</span>
             <span className="flex items-center gap-1.5 text-[10.5px] leading-tight">
-              <StatusPill status={human} className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
+              <StatusPill status={human} tree className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
               <span className="ml-auto shrink-0 tabular-nums text-faint">{tokens}</span>
             </span>
           </span>
@@ -174,7 +174,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
       {!far && (
         <>
           <div className="mt-1 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight">
-            <StatusPill status={human} className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
+            <StatusPill status={human} tree className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
             <span className="ml-auto shrink-0 tabular-nums text-faint" data-testid="tokens">{tokens}</span>
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight text-muted-foreground">
