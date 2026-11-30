@@ -5,6 +5,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { Banner } from './components/Banner'
 import { EmptyState } from './components/EmptyState'
 import { Feed } from './components/Feed'
+import { MainSessionActions } from './components/MainSessionActions'
 import { MergedScreen, MergeScreen, OrcMergeScreen, ReviewScreen, SplitPanel } from './components/MissionScreens'
 import { IntegratedByCoordinator, integratedState, type IntegratedState } from './components/IntegratedBadge'
 import { MissionTree } from './components/MissionTree'
@@ -585,6 +586,7 @@ export function App(): React.JSX.Element {
               <span className="truncate text-muted-foreground" title={`Oversees ${main?.repoName ?? 'this repo'}`}>oversees {main?.repoName ?? 'this repo'}</span>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
+              {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} onMerged={(n, message, branch) => { setMerged({ repo: mainRoot, branch, message, sel: missionId }); setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
               {mainRunning ? (
                 <Button size="sm" variant="ghost-destructive" className="text-xs" data-testid="main-stop" title="End the main session. Start begins a new conversation." onClick={() => mainRoot && void window.orc.stopMainSession(mainRoot)}>
                   <Square /> Stop
