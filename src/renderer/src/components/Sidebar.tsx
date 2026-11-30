@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpDown, ChevronDown, CircleCheck, ChevronRight, Compass, FolderGit2, FolderPlus, MonitorPlay, Plus, Settings2, Upload, X } from 'lucide-react'
+import { missionHumanStatus } from '../../../shared/comms'
 import { type AppRunView, type Gating, type MainSessionView, type MissionView, type PermissionMode, type PlanUsageView, type QueueView, type SpaceView } from '../../../shared/types'
 import { isMac, onShortcut, withHint } from '../lib/shortcuts'
 import { missionReady } from '../lib/ready'
@@ -9,6 +10,7 @@ import { getMissionSort, MISSION_SORTS, saveMissionSort, sortMissions, type Miss
 import { missionAttention, tierBg, tierGlow, topTier } from '../lib/attention'
 import { IntegratedBadge, integratedState } from './IntegratedBadge'
 import { StatusDot, statusLabel } from './AgentCard'
+import { StatusPill } from './StatusPill'
 import { LOOP_SETUP_EVENT, LoopSetupDialog } from './LoopSetupDialog'
 import { OnboardingDialog } from './OnboardingDialog'
 import { SPACE_SETTINGS_EVENT, SpaceSettingsModal } from './SpaceSettingsModal'
@@ -374,7 +376,6 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
               {ms.map((m) => {
                 const active = m.id === selectedMission
                 const att = missionAttention(m)
-                const liveAgents = m.agents.filter((x) => x.status !== 'done' && x.status !== 'exited').length
                 return (
                   <div key={m.id} className="min-w-0" data-testid="mission" data-mission={m.name}>
                     <button
@@ -406,9 +407,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                       {(att.tier === 'error' || att.tier === 'needs') && (
                         <span className={cn('shrink-0 rounded-full px-1.5 text-[11px] font-semibold leading-[18px] tabular-nums text-background', tierBg[att.tier], tierGlow[att.tier])} title={att.title} data-testid="attention-pill" data-tier={att.tier}>{att.tier === 'error' ? att.errors : att.needs}</span>
                       )}
-                      {m.state === 'running' && liveAgents > 0 && att.tier !== 'error' && att.tier !== 'needs' && (
-                        <span className="shrink-0 text-[10.5px] tabular-nums text-faint" title={`${liveAgents} live agent${liveAgents === 1 ? '' : 's'}`}>{liveAgents}</span>
-                      )}
+                      <StatusPill status={missionHumanStatus(m)} short className="shrink-0" />
                     </button>
                     {att.question && att.tier === 'needs' && (
                       <div className="truncate pb-0.5 pl-6 pr-1.5 text-[11px] text-needs/90" title={att.question} data-testid="mission-question">{att.question}</div>

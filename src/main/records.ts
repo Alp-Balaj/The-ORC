@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { formatDuration, formatTokens } from './tokens.ts'
 
 /** Mission records (plan § Mission records, D4): one plain Markdown note per mission, written
  *  only by the app, append-only. On for every space: by default under the app's own data
@@ -83,4 +84,12 @@ export function correctionsBody(items: (string | null | undefined)[]): string | 
   const shown = clean.slice(0, 12).map((i) => `- ${i.length > 300 ? i.slice(0, 299) + '…' : i}`)
   if (clean.length > 12) shown.push(`- (+${clean.length - 12} more)`)
   return shown.join('\n')
+}
+
+/** Body of the "Usage" section: wall-clock time plus tokens per mission and per agent. */
+export function usageBody(agents: { name: string; role?: string; tokens: number }[], createdAt: number, endedAt = Date.now()): string {
+  const total = agents.reduce((n, a) => n + a.tokens, 0)
+  const lines = [`Wall-clock: ${formatDuration(endedAt - createdAt)}`, `Tokens: ${formatTokens(total)} total (input + cache writes + output)`]
+  for (const a of agents) lines.push(`- ${a.name}${a.role ? ` (${a.role})` : ''}: ${formatTokens(a.tokens)}`)
+  return lines.join('\n')
 }

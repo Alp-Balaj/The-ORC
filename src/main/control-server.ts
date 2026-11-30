@@ -22,8 +22,8 @@ export interface HookEvent {
 export interface ControlHandlers {
   agentForToken(token: string): string | null
   spawnAgent(caller: string, name: string, task: string): Promise<string>
-  reportDone(caller: string, summary: string): void
-  askHuman(caller: string, question: string): void
+  reportDone(caller: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): void
+  askHuman(caller: string, question: string, options?: string[]): void
   /** Ends a finished worker's session. Returns the reply for the caller. */
   stopAgent(caller: string, name: string, reason: string | null): string
   proposeSplit(caller: string, summary: string, workers: { name: string; task: string }[]): string
@@ -120,10 +120,15 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
     'report_done',
     {
       description: 'Task finished; The ORC commits your worktree.',
-      inputSchema: { summary: z.string().min(1).describe('What changed, few lines') }
+      inputSchema: {
+        summary: z.string().min(1).describe('What changed, few lines'),
+        done: z.string().optional().describe('What is finished (defaults to summary)'),
+        left: z.string().optional().describe('What is not done or was skipped'),
+        needs_from_human: z.string().optional().describe('What you need from the human: a review, a decision, a check. Omit if nothing')
+      }
     },
-    async ({ summary }) => {
-      h.reportDone(caller, summary)
+    async ({ summary, done, left, needs_from_human }) => {
+      h.reportDone(caller, summary, { done, left, needsFromHuman: needs_from_human })
       return text('Recorded. Now send the same summary to your coordinator with SendMessage.')
     }
   )
@@ -131,10 +136,13 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
     'ask_human',
     {
       description: 'Ask the human something you cannot resolve. End your turn after.',
-      inputSchema: { question: z.string().min(1) }
+      inputSchema: {
+        question: z.string().min(1),
+        options: z.array(z.string().min(1)).max(6).optional().describe('Short suggested answers shown as buttons; the human can still type their own')
+      }
     },
-    async ({ question }) => {
-      h.askHuman(caller, question)
+    async ({ question, options }) => {
+      h.askHuman(caller, question, options)
       return text('Shown to the human. Their answer will be typed into this session. End your turn now.')
     }
   )

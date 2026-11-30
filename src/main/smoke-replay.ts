@@ -697,7 +697,7 @@ async function namesTreeSteps(c: ReplayCtx, start: (repoPath: string, name: stri
   await shot('tree-names-waiting-on-leads')
   // The default fit shows full cards (at or above SemanticZoom 0.6) with the coordinator's status.
   const fitView = await js<{ zoom: number; coord: string }>(`(() => ({ zoom: +(/scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? '')?.[1] ?? -1), coord: document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.textContent ?? '' }))()`)
-  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && fitView.coord.includes('waiting on leads'), JSON.stringify(fitView))
+  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && /waiting on leads/i.test(fitView.coord), JSON.stringify(fitView))
   // Zoomed in, the card labels (middle-shortened) are readable, but the tree is wider than the pane:
   // log them, then fit again so the last state shows every node.
   for (let i = 0; i < 3; i++) { await js(`document.querySelector('[aria-label="Zoom in"]')?.click()`); await sleep(250) }

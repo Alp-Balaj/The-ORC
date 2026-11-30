@@ -8,6 +8,7 @@ import { Feed } from './components/Feed'
 import { MergedScreen, MergeScreen, OrcMergeScreen, ReviewScreen, SplitPanel } from './components/MissionScreens'
 import { IntegratedByCoordinator, integratedState, type IntegratedState } from './components/IntegratedBadge'
 import { MissionTree } from './components/MissionTree'
+import { SinceAway } from './components/SinceAway'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
@@ -26,6 +27,7 @@ import { getMissionSort, sortMissions } from './lib/missionSort'
 import { emitShortcut,installGlobalShortcuts, onShortcut, withHint, type ShortcutId } from './lib/shortcuts'
 import { getThemePref, setThemePref } from './lib/theme'
 import { cn } from './lib/utils'
+import { agentHumanStatus, waitingItems } from '../../shared/comms'
 import { markReadyBandSeen, missionReady, readyBandSeen, readyChecks } from './lib/ready'
 
 
@@ -494,6 +496,15 @@ export function App(): React.JSX.Element {
     needsYou > 0 && `${needsYou} need${needsYou === 1 ? 's' : ''} you`,
     needsOther > 0 && `${needsYou > 0 ? '' : needsOther + ' '}${needsYou > 0 ? needsOther + ' ' : ''}in other mission${needsOther === 1 ? '' : 's'}`
   ].filter(Boolean).join(' · ')
+  // Waiting on you across missions (any reason: question, approval, review, stuck). The header chip and the since-away strip jump here.
+  const waitingList = useMemo(() => waitingItems(missions), [missions])
+  const runningCount = useMemo(() => missions.filter((m) => m.state === 'running').reduce((n, m) => n + m.agents.filter((a) => a.role === 'worker' && agentHumanStatus(a).state === 'running').length, 0), [missions])
+  const jumpToAgent = (tid: string): void => {
+    selectAgent(tid)
+    const a = missions.flatMap((m) => m.agents).find((x) => x.terminalId === tid)
+    if (a?.merge === 'review') setView({ review: a.name })
+    else focusActiveTerminal()
+  }
   const jumpNeedsYou = (): void => {
     const first = needsList[0]
     if (!first) return
@@ -726,6 +737,20 @@ export function App(): React.JSX.Element {
         ) : (
           <span className="ml-auto text-xs text-faint">No mission open</span>
         )}
+        <div className="ml-auto flex shrink-0 items-center gap-2 text-xs" data-testid="header-attention">
+          {runningCount > 0 && <span className="tabular-nums text-muted-foreground max-[1599px]:hidden" data-testid="running-count">{runningCount} running</span>}
+          <Button
+            size="sm"
+            variant={waitingList.length > 0 ? 'outline' : 'ghost'}
+            className={cn('text-xs', waitingList.length > 0 && 'border-needs/50 text-needs hover:text-needs')}
+            disabled={waitingList.length === 0}
+            data-testid="waiting-chip"
+            title={waitingList[0] ? `Open ${waitingList[0].agent} in ${waitingList[0].missionName}` : 'No lead is waiting on you'}
+            onClick={() => waitingList[0] && jumpToAgent(waitingList[0].terminalId)}
+          >
+            {waitingList.length > 0 ? <><span className="size-1.5 rounded-full bg-needs" />{waitingList.length} waiting on you</> : 'Nothing waiting on you'}
+          </Button>
+        </div>
         <PlanUsageHeader warnAt={warnAt} warnOnly className="max-[1099px]:hidden" />
         <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} onRules={() => openDialog('rules')} />
       </header>
@@ -743,6 +768,8 @@ export function App(): React.JSX.Element {
           </Button>
         </div>
       )}
+
+      <SinceAway missions={missions} onSelect={jumpToAgent} />
 
       {sidebarOpen && <Sidebar
         spaces={spaces}
@@ -897,8 +924,22 @@ export function App(): React.JSX.Element {
               {agent.status === 'exited' && <Badge variant="exited" className="ml-auto shrink-0" data-testid="agent-exited">ended</Badge>}
             </div>
             {agent.question && (
-              <div className="question-banner" data-testid="question-banner" title={agent.question}>
-                {agent.question}
+              <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-needs/35 bg-needs/10 px-3 py-2 text-xs" data-testid="question-banner" role="status">
+                <MessagesSquare className="size-4 shrink-0 text-needs" />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={agent.question}>{agent.question}</span>
+                {agent.questionOptions?.map((o) => (
+                  <Button
+                    key={o}
+                    size="xs"
+                    variant="outline"
+                    className="max-w-[40%] shrink-0 truncate"
+                    data-testid="question-option"
+                    title={`Answer "${o}" in the agent's session`}
+                    onClick={() => void window.orc.answerQuestion(agent.terminalId.split(':')[0], agent.name, o)}
+                  >
+                    {o}
+                  </Button>
+                ))}
               </div>
             )}
             <TerminalView key={agent.terminalId} id={agent.terminalId} />
