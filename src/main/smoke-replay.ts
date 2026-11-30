@@ -92,16 +92,21 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   hook(m1, 'coordinator', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
   hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'use the brand colours from tokens.css' })
   await js(`localStorage.setItem('orc.questionModal', 'off')`)
-  missions.askHuman(t(m1, 'coordinator'), 'Should follows be public or private by default?', ['Public', 'Private'])
 
   // Mission 2: idle. Mission 3 (space b): coordinator only.
   hook(m2, 'coordinator', { hook_event_name: 'SessionStart' })
+  // A coordinator holds one question at a time, so the second pending question comes from another mission's coordinator.
+  missions.askHuman(t(m2, 'coordinator'), 'Should follows be public or private by default?', ['Public', 'Private'])
   hook(m3, 'coordinator', { hook_event_name: 'SessionStart' })
   hook(m3, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'add a doc file' })
   // Space b, no check: the coordinator's work sits in its mission worktree; Integrate commits and merges it.
   writeFileSync(join(view(m3).worktree, 'doc.txt'), `replay ${stamp}\n`)
-  execFileSync('git', ['-C', view(m3).worktree, '-c', 'user.name=orc', '-c', 'user.email=orc@localhost', 'add', '-A'])
-  execFileSync('git', ['-C', view(m3).worktree, '-c', 'user.name=orc', '-c', 'user.email=orc@localhost', 'commit', '-q', '-m', 'replay doc'])
+  // The space's gate runs on the mission worktree after the commit.
+  await js(`window.orc.setGateCommand(${JSON.stringify(spaceB)}, 'true')`)
+  // The coordinator says it is done: integrate_mission commits the worktree and starts the Verifier (faked above).
+  const doneReply = await missions.integrateMission(t(m3, 'coordinator'), [])
+  check('integrate_mission commits and starts the Verifier', !!view(m3).integrationCommit && /Verifier/.test(doneReply), doneReply.slice(0, 120))
+  for (const end = Date.now() + 5000; Date.now() < end && view(m3).verifier?.status !== 'done'; await sleep(200));
   await missions.refreshTokens()
   await sleep(800)
 
