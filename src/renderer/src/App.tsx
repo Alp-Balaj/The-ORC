@@ -596,18 +596,6 @@ export function App(): React.JSX.Element {
               <span className="shrink-0 font-semibold">Main session</span>
               <span className="truncate text-muted-foreground" title={`Oversees ${main?.repoName ?? 'this repo'}`}>oversees {main?.repoName ?? 'this repo'}</span>
             </div>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} onMerged={(n, _message, branch) => { setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
-              {mainRunning ? (
-                <Button size="sm" variant="ghost-destructive" className="text-xs" data-testid="main-stop" title="End the main session. Start begins a new conversation." onClick={() => mainRoot && void window.orc.stopMainSession(mainRoot)}>
-                  <Square /> Stop
-                </Button>
-              ) : (
-                <Button size="sm" variant="outline" className="text-xs" data-testid="main-start" onClick={() => mainRoot && void window.orc.startMainSession(mainRoot)}>
-                  <Play /> Start
-                </Button>
-              )}
-            </div>
           </>
         ) : mission ? (
           <>
@@ -649,67 +637,11 @@ export function App(): React.JSX.Element {
                 <Badge variant="needs-you" className="shrink-0 hover:bg-needs/25">{needsLabel}</Badge>
               </button>
             )}
-            {(working > 0 || doneCount > 0) && (
-              <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground max-[1199px]:hidden" data-testid="progress-summary" title="Agents in this mission">
-                {[working > 0 && `${working} working`, doneCount > 0 && `${doneCount} done`].filter(Boolean).join(' · ')}
-              </span>
-            )}
-            <div className="flex shrink-0 items-center gap-2">
-              {mission.paused ? (
-                <Button size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => void window.orc.resumeMission(mission.id)} data-testid="resume-mission" aria-label="Resume mission" title="Release held merges and messages">
-                  <Play />
-                </Button>
-              ) : (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  disabled={mission.state !== 'running'}
-                  onClick={() => void window.orc.pauseMission(mission.id)}
-                  data-testid="pause-mission"
-                  aria-label="Pause mission"
-                  title="Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent."
-                >
-                  <Pause />
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant={ready ? 'default' : 'outline'}
-                disabled={!canMerge}
-                onClick={() => setView('merge')}
-                data-testid="open-merge"
-                aria-label="Integrate into the ORC branch"
-                title={mission.merged.length ? withHint('Review the combined diff, gate and Verifier, then integrate this mission into the ORC branch', 'integrate') : 'Nothing merged into the integration branch yet'}
-              >
-                <GitMerge /> <span className="max-[1599px]:hidden">{mission.integrated ? (isOnOrc(mission) ? 'Integrated' : 'Integrate new work') : 'Integrate'}</span>
-              </Button>
-              <Button
-                size="sm"
-                className="text-xs"
-                disabled={onOrc === 0}
-                onClick={() => setView('main-merge')}
-                data-testid="open-main-merge"
-                title={onOrc ? withHint(`Merge the ORC branch (${onOrc} integrated mission${onOrc === 1 ? '' : 's'}) into ${mission.mainBranch}`, 'mergeScreen') : 'No mission integrated into the ORC branch yet'}
-              >
-                <GitMerge /> <span className="max-[1199px]:hidden">Merge to main</span>{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
-              </Button>
-              <HeaderOverflowMenu
-                items={[
-                  ...(missionApp ? [{ testId: 'open-app', label: 'Show app terminal', icon: <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />, title: "Show the app's terminal", active: view === 'app', onSelect: () => setView(view === 'app' ? 'terminal' : 'app') }] : []),
-                  missionApp?.status === 'running'
-                    ? { testId: 'stop-app', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }
-                    : { testId: 'run-app', label: appBusy ? 'Starting…' : 'Run app', icon: <MonitorPlay />, title: mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle, disabled: appBusy || !!mission.mergedToMain || !space?.runCommand, onSelect: () => runApp() },
-                  { testId: 'stop-mission', label: 'Stop mission', icon: <Square />, title: 'End every session in this mission. Worktrees are kept.', disabled: mission.state === 'stopped', destructive: true, onSelect: () => void window.orc.stopMission(mission.id) }
-                ]}
-              />
-            </div>
           </>
         ) : (
           <span className="ml-auto text-xs text-faint">No mission open</span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2 text-xs" data-testid="header-attention">
-          {runningCount > 0 && <span className="tabular-nums text-muted-foreground max-[1599px]:hidden" data-testid="running-count">{runningCount} running</span>}
           <Button
             size="sm"
             variant={waitingList.length > 0 ? 'outline' : 'ghost'}
@@ -728,6 +660,18 @@ export function App(): React.JSX.Element {
         </div>
         <PlanUsageHeader warnAt={warnAt} warnOnly className="max-[1099px]:hidden" />
         <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} onRules={() => openDialog('rules')} />
+        {mission && !mainSelected && !dashRoot && (
+          <HeaderOverflowMenu
+            items={[
+              mission.paused
+                ? { testId: 'resume-mission', label: 'Resume mission', icon: <Play />, title: 'Release held merges and messages', onSelect: () => void window.orc.resumeMission(mission.id) }
+                : { testId: 'pause-mission', label: 'Pause mission', icon: <Pause />, title: 'Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent.', disabled: mission.state !== 'running', onSelect: () => void window.orc.pauseMission(mission.id) },
+              ...(missionApp ? [{ testId: 'open-app', label: 'Show app terminal', icon: <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />, title: "Show the app's terminal", active: view === 'app', onSelect: () => setView(view === 'app' ? 'terminal' : 'app') }] : []),
+              ...(missionApp?.status === 'running' ? [{ testId: 'stop-app', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }] : []),
+              { testId: 'stop-mission', label: 'Stop mission', icon: <Square />, title: 'End every session in this mission. Worktrees are kept.', disabled: mission.state === 'stopped', destructive: true, onSelect: () => void window.orc.stopMission(mission.id) }
+            ]}
+          />
+        )}
       </header>
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
@@ -954,6 +898,65 @@ export function App(): React.JSX.Element {
           )}
           </IntegratedByCoordinator.Provider>
         </div>
+        {(mainSelected || (mission && !dashRoot)) && (
+          <div className="@container flex min-w-0 shrink-0 items-center gap-1.5 border-b px-2 py-1.5" data-testid="action-bar">
+            {mainSelected ? (
+              <>
+                {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} onMerged={(n, _message, branch) => { setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
+                {mainRunning ? (
+                  <Button size="sm" variant="ghost-destructive" className="text-xs" data-testid="main-stop" aria-label="Stop main session" title="End the main session. Start begins a new conversation." onClick={() => mainRoot && void window.orc.stopMainSession(mainRoot)}>
+                    <Square /> <span className="hidden @min-[22rem]:inline">Stop</span>
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="outline" className="text-xs" data-testid="main-start" aria-label="Start main session" onClick={() => mainRoot && void window.orc.startMainSession(mainRoot)}>
+                    <Play /> <span className="hidden @min-[22rem]:inline">Start</span>
+                  </Button>
+                )}
+              </>
+            ) : mission && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!canMerge}
+                  onClick={() => setView('merge')}
+                  data-testid="open-merge"
+                  aria-label="Integrate into the ORC branch"
+                  title={mission.merged.length ? withHint('Review the combined diff, gate and Verifier, then integrate this mission into the ORC branch', 'integrate') : 'Nothing merged into the integration branch yet'}
+                >
+                  <GitMerge /> <span className="hidden @min-[22rem]:inline">{mission.integrated ? (isOnOrc(mission) ? 'Integrated' : 'Integrate new work') : 'Integrate'}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={onOrc === 0}
+                  onClick={() => setView('main-merge')}
+                  data-testid="open-main-merge"
+                  aria-label="Merge to main"
+                  title={onOrc ? withHint(`Merge the ORC branch (${onOrc} integrated mission${onOrc === 1 ? '' : 's'}) into ${mission.mainBranch}`, 'mergeScreen') : 'No mission integrated into the ORC branch yet'}
+                >
+                  <GitMerge /> <span className="hidden @min-[22rem]:inline">Merge to main</span>{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
+                </Button>
+                {missionApp?.status === 'running' ? (
+                  <Button size="sm" variant="outline" data-testid="stop-app" aria-label={appBusy ? 'Stopping app' : 'Stop app'} title="End the app and everything it started" disabled={appBusy} onClick={() => stopApp()}>
+                    <Square /> <span className="hidden @min-[22rem]:inline">{appBusy ? 'Stopping…' : 'Stop app'}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="run-app"
+                    aria-label={appBusy ? 'Starting app' : 'Run app'}
+                    title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle}
+                    disabled={appBusy || !!mission.mergedToMain || !space?.runCommand}
+                    onClick={() => runApp()}
+                  >
+                    <MonitorPlay /> <span className="hidden @min-[22rem]:inline">{appBusy ? 'Starting…' : 'Run app'}</span>
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         <div className="panel-title flex h-8 items-center border-b px-3 section-title">Feed</div>
         <div className="min-h-0 flex-1 overflow-y-auto" data-testid="feed">
           <Feed feed={mainSelected || dashRoot ? [] : mission?.feed ?? []} />

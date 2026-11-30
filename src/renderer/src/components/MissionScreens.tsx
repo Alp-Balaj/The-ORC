@@ -251,7 +251,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
               </Button>
             )}
             <p className="mt-2 text-xs leading-relaxed text-faint">
-              Merges this mission into <span className="font-mono">{OrcBranch}</span>, where every mission's work collects. The mission keeps running. Merge to main in the header then brings the ORC branch into {mission.mainBranch}.
+              Merges this mission into <span className="font-mono">{OrcBranch}</span>, where every mission's work collects. The mission keeps running. Merge to main (under the tree) then brings the ORC branch into {mission.mainBranch}.
             </p>
             {unmerged.length > 0 && (
               <p className="mt-1.5 text-xs leading-relaxed text-needs" data-testid="unmerged-warning">Not merged into the mission yet, so not integrated: {unmerged.map((a) => a.name).join(', ')}.</p>
