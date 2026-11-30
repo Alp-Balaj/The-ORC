@@ -134,6 +134,32 @@ function repo(name: string): string {
   ok('…and nothing changed on main or the ORC branch', g(r, 'rev-parse', 'main') === mainBefore && g(r, 'rev-parse', OrcBranch) === before && g(join(r, '.orc/worktrees/_orc'), 'status', '--porcelain') === '')
 }
 
+// Integrate screen keeps showing the mission's changes after integration --------
+{
+  const r = repo('integdiff')
+  const a = await addWorktree(r, 'm', 'a', 'main')
+  writeFileSync(join(a.path, 'a.txt'), 'hello\n')
+  await commitAll(r, a.path, 'a: add a.txt')
+  await ensureIntegration(r, 'm', 'main')
+  await mergeIntoIntegration(r, 'm', a.branch, 'merge a')
+  await ensureOrcBranch(r, 'main')
+  const pre = await combinedDiff(r, 'm', OrcBranch)
+  ok('before integration the diff shows the file', pre.files.length === 1 && pre.commits > 0)
+  const res = await integrateIntoOrc(r, 'm', 'main')
+  const first = res.kind === 'merged' ? res.commit : null
+  const empty = await combinedDiff(r, 'm', OrcBranch)
+  ok('against the ORC branch alone it is empty once integrated (the bug)', empty.files.length === 0)
+  const post = await combinedDiff(r, 'm', OrcBranch, first)
+  ok('with the first integration it still shows files, patch and commits', post.files.length === 1 && post.files[0].path === 'a.txt' && post.patch.includes('+hello') && post.commits > 0)
+  // more work merged after the integration: the diff covers all of it
+  const b = await addWorktree(r, 'm', 'b', 'main')
+  writeFileSync(join(b.path, 'b.txt'), 'world\n')
+  await commitAll(r, b.path, 'b: add b.txt')
+  await mergeIntoIntegration(r, 'm', b.branch, 'merge b')
+  const both = await combinedDiff(r, 'm', OrcBranch, first)
+  ok('later merges are added to it', both.files.length === 2)
+}
+
 rmSync(root, { recursive: true, force: true })
 console.log(failed ? `FAIL ${failed}` : 'PASS')
 process.exit(failed ? 1 : 0)
