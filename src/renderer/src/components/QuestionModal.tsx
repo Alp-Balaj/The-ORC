@@ -60,11 +60,14 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
   useEffect(() => {
     if (!want) { setShown(false); return }
     if (shown) return
-    const wait = Math.max(0, lastKey.current + TYPING_PAUSE - Date.now())
-    const t = setTimeout(() => {
-      if (Date.now() - lastKey.current >= TYPING_PAUSE) setShown(true)
-      else setShown(false)
-    }, wait + 20)
+    let t: ReturnType<typeof setTimeout>
+    // Reschedule for the remaining time while the owner is still typing, so no other state change is needed.
+    const arm = (): void => {
+      const wait = lastKey.current + TYPING_PAUSE - Date.now()
+      if (wait <= 0) { setShown(true); return }
+      t = setTimeout(arm, wait + 20)
+    }
+    arm()
     return () => clearTimeout(t)
   }, [want, shown, all])
 
@@ -101,8 +104,9 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
   const i = Math.min(idx, n - 1)
   const answer = (a: string): void => {
     if (!a.trim()) return
-    void window.orc.answerQuestion(cur.missionId, cur.agent, a)
-    snooze([cur.key]) // advance now; the status change confirms it
+    const key = cur.key
+    // Hide only once the send succeeded; a failed send leaves the question visible.
+    window.orc.answerQuestion(cur.missionId, cur.agent, a).then(() => snooze([key]), () => {})
   }
   const go = (d: number): void => setIdx((x) => (Math.min(x, n - 1) + d + n) % n)
 
