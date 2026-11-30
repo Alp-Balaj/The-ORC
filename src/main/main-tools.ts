@@ -66,7 +66,7 @@ export function missionsSummary(views: MissionView[]): string {
     const where = `${m.name} (${m.repoPath})`
     if (m.integrateError) waiting.push(`${where}: integration into the ORC branch failed: ${m.integrateError.message}`)
     if (m.split?.status === 'pending') waiting.push(`${where}: the split waits for the human's approval`)
-    if (m.integrated && !m.mergedToMain) { const l = m.integrations[m.integrations.length - 1]; waiting.push(`${where}: on the ORC branch (${m.integrations.length} integration${m.integrations.length === 1 ? '' : 's'}, latest #${l?.n ?? 1} ${(l?.commit ?? m.integrated.commit).slice(0, 8)}), ready for Merge to main`) }
+    if (m.integrated && !m.mergedToMain) { const l = m.integrations[m.integrations.length - 1]; waiting.push(`${where}: on the ORC branch (${m.integrations.length} integration${m.integrations.length === 1 ? '' : 's'}, latest #${l?.n ?? 1} ${(l?.commit ?? m.integrated.commit).slice(0, 8)}), waiting for Merge to main; its sessions are idle but still open (stop_mission closes them)`) }
     if (m.mergedToMain) done.push(`${where}: merged to main`)
     else if (m.readyHold) running.push(`${where}: held (${m.readyHold.reason ?? 'more requests expected'})`)
     if (m.state === 'stopped' && !m.mergedToMain) done.push(`${where}: stopped`)
@@ -94,6 +94,6 @@ export function missionsSummary(views: MissionView[]): string {
 export function lifecycleOf(m: MissionView): string {
   if (m.mergedToMain) return m.state === 'stopped' ? 'finished: merged to main, sessions closed' : 'finished: merged to main (sessions closing)'
   if (m.state === 'stopped') return 'stopped: sessions closed, not resumed on launch'
-  if (m.integrated) return 'running: integrated into the ORC branch, awaiting merge to main (sessions stay open until merged or stopped)'
+  if (m.integrated) return 'integrated into the ORC branch, waiting for Merge to main: its sessions are idle but still open until then; stop_mission closes them without merging'
   return 'running'
 }

@@ -77,7 +77,7 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
   const noneReason = inRepo.length === 0 ? 'No missions in this space yet.' : 'No mission is ready: each needs a passed gate and a finished Verifier, and new work not yet on the ORC branch.'
 
   return (
-    <div className="relative flex items-center gap-2" data-testid="main-actions">
+    <div className="relative flex min-w-0 flex-wrap items-center gap-1.5" data-testid="main-actions">
       <div className="relative">
         <Button size="sm" variant="outline" className="text-xs" disabled={merging} data-testid="main-integrate" aria-expanded={open} onClick={() => setOpen((v) => !v)}
           title={working ? 'An integration is running' : ready.length ? `${ready.length} ready to integrate into ${OrcBranch}` : noneReason}>
