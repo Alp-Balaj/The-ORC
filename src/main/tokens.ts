@@ -174,3 +174,21 @@ export class TranscriptTally {
     return { tokens, contextTokens, weighted }
   }
 }
+
+/** "12.3k" / "1.2M" / "845": compact token counts for records and cards. */
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  return String(Math.round(n))
+}
+
+/** "1h 05m" / "7m 03s" / "42s": wall-clock span in ms. */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  if (h > 0) return `${h}h ${p(m)}m`
+  if (m > 0) return `${m}m ${p(s % 60)}s`
+  return `${s}s`
+}
