@@ -88,6 +88,8 @@ const api = {
   resetEnrollment: (root: string): Promise<void> => ipcRenderer.invoke('onboarding:reset', root),
   onSpaces: (cb: (s: SpaceView[]) => void) => listen<[SpaceView[]]>('spaces:changed', cb),
   runApp: (missionId: string): Promise<void> => ipcRenderer.invoke('app:run', missionId),
+  runOrcApp: (repo: string): Promise<void> => ipcRenderer.invoke('app:run-orc', repo),
+  orcBranchExists: (repo: string): Promise<boolean> => ipcRenderer.invoke('app:orc-exists', repo),
   stopApp: (): Promise<void> => ipcRenderer.invoke('app:stop'),
   pendingAppRestore: (): Promise<{ missionId: string; missionName: string } | null> => ipcRenderer.invoke('app:pending-restore'),
   startAppRestore: (): Promise<void> => ipcRenderer.invoke('app:restore-start'),

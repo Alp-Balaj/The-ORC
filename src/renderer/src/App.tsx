@@ -903,7 +903,7 @@ export function App(): React.JSX.Element {
           <div className="@container flex min-w-0 shrink-0 items-center gap-1.5 border-b px-2 py-1.5" data-testid="action-bar">
             {mainSelected ? (
               <>
-                {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} onMerged={(n, _message, branch) => { setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
+                {mainRoot && <MainSessionActions repo={mainRoot} missions={missions} appRun={appRun} hasRunCommand={!!spaces.find((s) => s.root === mainRoot)?.runCommand} onMerged={(n, _message, branch) => { setMergeNotice(`Merged the ORC branch into ${branch}; cleared ${n} mission${n === 1 ? '' : 's'}`) }} />}
                 {mainRunning ? (
                   <Button size="sm" variant="ghost-destructive" className="text-xs" data-testid="main-stop" aria-label="Stop main session" title="End the main session. Start begins a new conversation." onClick={() => mainRoot && void window.orc.stopMainSession(mainRoot)}>
                     <Square /> <span className="hidden @min-[22rem]:inline">Stop</span>
