@@ -1,5 +1,5 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
-import type { EnrollmentScan, GithubAccountView, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, SpaceView, StartMissionRequest } from '../shared/types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 
 export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean }
@@ -28,6 +28,11 @@ const api = {
   removeClaudeAccount: (id: string): Promise<void> => ipcRenderer.invoke('claude-accounts:remove', id),
   /** A space's main session (one per repo; it oversees only that repo's missions). */
   mainSession: (repoPath: string): Promise<MainSessionView> => ipcRenderer.invoke('main:get', repoPath),
+  /** The main session's pending confirmation (merge_to_main, push), or null when none. */
+  onMainConfirm: (cb: (r: MainConfirmRequest | null) => void) => listen<[MainConfirmRequest | null]>('main-confirm:changed', cb),
+  answerMainConfirm: (id: string, ok: boolean): Promise<void> => ipcRenderer.invoke('main-confirm:answer', id, ok),
+  getMainToolSettings: (): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:get'),
+  setMainToolSettings: (s: MainToolSettings): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:set', s),
   /** Fires with the view of whichever repo's main session changed (view.repoPath). */
   onMainSession: (cb: (v: MainSessionView) => void) => listen<[MainSessionView]>('main:changed', cb),
   /** Starts a new session for that repo's main session; no-op when already running. */
