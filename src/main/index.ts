@@ -14,10 +14,10 @@ import { registerOverviewIpc } from './git-overview.ts'
 import { renameOver } from './rename-over.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { configLinks, cleanText, proposeEditsPrompt, rememberPrompt, RuleStore } from './rules.ts'
-import { pastRecords } from './records.ts'
+import { pastOutcomes, pastRecords } from './records.ts'
 import { Missions } from './missions.ts'
 import { MainSession } from './main-session.ts'
-import { MainConfirms, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
+import { MainConfirms, lifecycleOf, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
 import * as missionGit from './mission-git.ts'
 import { startStatusPoller } from './agent-status.ts'
 import { runSmoke } from './smoke.ts'
@@ -25,6 +25,7 @@ import { fakeLauncher } from './smoke-replay.ts'
 import { Spaces } from './spaces.ts'
 import { createStarterClaudeMd, scanRepo } from './onboarding.ts'
 import { Notifier } from './notifications.ts'
+import { listOrphans, orphansText } from './orphans.ts'
 import { TerminalHost } from './terminals.ts'
 import { AppRunner } from './app-runner.ts'
 import { Queues } from './queue.ts'
@@ -223,6 +224,9 @@ function mainByTerminal(c: string): MainSession | null {
   return null
 }
 /** The read-only overview a repo's main session gets from list_missions: only that repo. */
+async function orphansNow(): Promise<string> {
+  return orphansText(await listOrphans(new Set(Object.values(terminals.pids()))))
+}
 function missionsText(repoPath: string): string {
   const views = missions.views().filter((m) => m.repoPath === repoPath)
   const out: string[] = []
@@ -237,7 +241,7 @@ function missionsText(repoPath: string): string {
     out.push('')
   }
   for (const m of views) {
-    out.push(`## ${m.name} (${m.state}${m.paused ? ', paused' : ''}${m.integrating ? ', integrating' : ''})`)
+    out.push(`## ${m.name} [${lifecycleOf(m)}] (${m.state}${m.paused ? ', paused' : ''}${m.integrating ? ', integrating' : ''})`)
     out.push(`space: ${m.repoPath} | base: ${m.baseBranch} | main branch: ${m.mainBranch}`)
     const integration = m.mergedToMain
       ? `merged to main (${m.mergedToMain.commit.slice(0, 8)})`
@@ -256,6 +260,8 @@ function missionsText(repoPath: string): string {
     }
     out.push('')
   }
+  const past = pastOutcomes(spaces.recordsPath(repoPath))
+  out.push(past.length ? `Past missions (history records, newest first):\n${past.map((l) => `- ${l}`).join('\n')}` : 'Past missions: none recorded.')
   out.push(`Repo: ${repoPath}`)
   return out.join('\n')
 }
@@ -295,14 +301,48 @@ const control = new ControlServer({
     const titles = tasks.map((t) => `"${t.title.trim()}"`).join(', ')
     return `Added ${tasks.length} task${tasks.length === 1 ? '' : 's'} to the queue of ${info.repoPath}: ${titles}. The human starts the queue from the sidebar (or it continues if running).`
   },
-  listMissions: (c) => {
+  listMissions: async (c) => {
     const main = mainByTerminal(c)
     if (!main) return 'list_missions: refused. Only a repo\'s main session lists missions.'
-    return `${missionsText(main.repoPath)}\n\n${missionsSummary(missions.views())}`
+    return `${missionsText(main.repoPath)}\n\n${missionsSummary(missions.views())}\n\n${await orphansNow()}`
   },
-  missionsSummary: (c) => {
+  missionsSummary: async (c) => {
     if (!mainByTerminal(c)) return 'missions_summary: refused. Only a repo\'s main session reads the summary.'
-    return missionsSummary(missions.views())
+    return `${missionsSummary(missions.views())}\n\n${await orphansNow()}`
+  },
+  runApp: async (c, name) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'run_app: refused. Only a repo\'s main session runs the app.'
+    const m = missions.views().find((v) => v.name === name && v.repoPath === main.repoPath)
+    if (!m) return `run_app: no mission "${name}" in ${main.repoPath}. Call list_missions for the names.`
+    const ok = await mainConfirms.requestConfirm({
+      tool: 'run_app',
+      title: `Run app for ${name}?`,
+      detail: ['Builds the mission\'s integration and starts a separate copy of the app with its own data folder', 'Your live app is not touched']
+    })
+    if (!ok) return 'cancelled by human'
+    try {
+      await runApp(m.id)
+      return `Started the app for mission "${name}" (same as the Run app button). It runs in a separate copy; the human sees it in the app.`
+    } catch (err) {
+      return `run_app: ${err instanceof Error ? err.message : String(err)}`
+    }
+  },
+  stopMission: async (c, name) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'stop_mission: refused. Only a repo\'s main session stops missions.'
+    const m = missions.views().find((v) => v.name === name && v.repoPath === main.repoPath)
+    if (!m) return `stop_mission: no mission "${name}" in ${main.repoPath}. Call list_missions for the names.`
+    if (m.state === 'stopped') return `Mission "${name}" is already stopped (${lifecycleOf(m)}).`
+    const ok = await mainConfirms.requestConfirm({
+      tool: 'stop_mission',
+      title: `Stop mission ${name}?`,
+      detail: [`Ends the coordinator and ${m.agents.filter((a) => a.role !== 'coordinator' && a.status !== 'exited').length} other session(s) for good; worktrees and branches are kept`, 'Not resumed on next launch; a "stopped" history record is written']
+    })
+    if (!ok) return 'cancelled by human'
+    const r = missions.stopMissionRecorded(m.id)
+    if (!r) return `stop_mission: mission "${name}" is gone.`
+    return `Stopped mission "${name}". Sessions stopped: ${r.sessions.join(', ') || '(none running)'}. History record (outcome stopped): ${r.record ?? 'records are off for this space'}.`
   },
   mergeToMain: async (c) => {
     const main = mainByTerminal(c)
@@ -497,7 +537,7 @@ ipcMain.handle('missions:start', async (_e, req: StartMissionRequest) => {
   send('spaces:changed', spaces.list())
   return missions.startMission(req)
 })
-ipcMain.handle('missions:stop', (_e, id: string) => missions.stopMission(id))
+ipcMain.handle('missions:stop', (_e, id: string) => void missions.stopMissionRecorded(id))
 ipcMain.handle('missions:restart', (_e, id: string) => missions.restartMission(id))
 ipcMain.handle('missions:pause', (_e, id: string) => missions.pauseMission(id))
 ipcMain.handle('missions:remove', async (_e, id: string) => {

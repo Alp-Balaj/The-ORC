@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { GitMerge, Upload } from 'lucide-react'
+import { GitMerge, Square, Upload } from 'lucide-react'
 import type { MainConfirmRequest } from '../../../shared/types'
 import { dialogPanel } from './ui/dialog'
 import { Button } from './ui/button'
@@ -32,7 +32,8 @@ export function MainConfirmDialog(): React.JSX.Element | null {
 
   if (!req) return null
   const merge = req.tool === 'merge_to_main'
-  const Icon = merge ? GitMerge : Upload
+  const stop = req.tool === 'stop_mission'
+  const Icon = merge ? GitMerge : stop ? Square : Upload
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && answer(false)}>
@@ -50,7 +51,7 @@ export function MainConfirmDialog(): React.JSX.Element | null {
         )}
         <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
           <Button variant="outline" size="sm" data-testid="main-confirm-cancel" onClick={() => answer(false)}>Cancel</Button>
-          <Button size="sm" data-testid="main-confirm-ok" autoFocus onClick={() => answer(true)}>{merge ? 'Merge to main' : 'Push'}</Button>
+          <Button size="sm" data-testid="main-confirm-ok" autoFocus onClick={() => answer(true)}>{merge ? 'Merge to main' : stop ? 'Stop mission' : req.tool === 'run_app' ? 'Run app' : 'Push'}</Button>
         </div>
       </div>
     </div>
