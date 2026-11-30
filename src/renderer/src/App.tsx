@@ -9,6 +9,7 @@ import { MergedScreen, MergeScreen, OrcMergeScreen, ReviewScreen, SplitPanel } f
 import { IntegratedByCoordinator, integratedState, type IntegratedState } from './components/IntegratedBadge'
 import { MissionTree } from './components/MissionTree'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
 import { Sidebar } from './components/Sidebar'
 import { RepoDashboard } from './components/RepoDashboard'
@@ -951,6 +952,7 @@ export function App(): React.JSX.Element {
         }}
       />
       <ShortcutsDialog open={dialog === 'shortcuts'} onClose={closeDialog} />
+      <MainConfirmDialog />
       <AccountsScreen open={dialog === 'accounts'} onClose={closeDialog} />
     </div>
   )

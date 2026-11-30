@@ -386,3 +386,18 @@ export interface MainSessionView {
   /** One line, e.g. "thinking" or "needs your permission". */
   activity: string
 }
+
+/** A main-session tool (merge_to_main / push) waiting for the human's one in-app confirmation. */
+export interface MainConfirmRequest {
+  id: string
+  tool: 'merge_to_main' | 'push'
+  title: string
+  /** What will be merged/pushed, one line each. */
+  detail: string[]
+}
+
+/** Per-tool opt-outs of the confirmation (default off: always confirm). */
+export interface MainToolSettings {
+  skipMergeConfirm: boolean
+  skipPushConfirm: boolean
+}
