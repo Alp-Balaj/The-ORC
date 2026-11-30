@@ -1,5 +1,6 @@
 import { app, type IpcMain } from 'electron'
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -13,7 +14,14 @@ function isStableCopy(): boolean {
 
 /** Starts the freshly built stable copy once this process has exited (it holds the single-instance lock until then). */
 function relaunchAfterExit(appDir: string): void {
-  const child = spawn('bash', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.3; done; exec node_modules/.bin/electron . >/dev/null 2>&1', 'orc-relaunch', String(process.pid)], { cwd: appDir, detached: true, stdio: 'ignore' })
+  const script = join(appDir, 'scripts', 'orc-relaunch.sh')
+  const args = [script, String(process.pid), appDir]
+  // On Linux desktops (uwsm/systemd) the app lives in a transient scope that systemd may tear down with the app:
+  // run the relauncher in its own scope so it survives. macOS keeps the plain detached spawn.
+  const useScope = process.platform === 'linux' && existsSync('/usr/bin/systemd-run')
+  const [cmd, cmdArgs] = useScope ? ['systemd-run', ['--user', '--scope', '--quiet', '--collect', '--unit', `orc-relaunch-${process.pid}`, 'bash', ...args]] : ['bash', args]
+  const child = spawn(cmd, cmdArgs, { cwd: appDir, detached: true, stdio: 'ignore' })
+  child.on('error', () => {})
   child.unref()
 }
 
