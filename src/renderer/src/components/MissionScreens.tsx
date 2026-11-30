@@ -24,7 +24,7 @@ export function SplitPanel({ mission }: { mission: MissionView }): React.JSX.Ele
       <div className="flex items-center gap-2 text-base font-semibold">
         <ListChecks className="size-4 shrink-0 text-needs" />
         The coordinator proposes a split
-        <span className="font-normal text-muted-foreground">· {s.workers.length} subagent{s.workers.length === 1 ? '' : 's'}</span>
+        <span className="font-normal text-muted-foreground">· {s.workers.length} worker{s.workers.length === 1 ? '' : 's'}</span>
       </div>
       {s.summary && <p className="mt-1 pl-6 text-sm leading-relaxed text-muted-foreground">{s.summary}</p>}
       <ul className="mt-2.5 grid gap-2 pl-6 sm:grid-cols-2 min-[1440px]:grid-cols-3">

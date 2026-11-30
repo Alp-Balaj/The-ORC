@@ -1,12 +1,13 @@
 import { memo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowRight, Bot, CheckCheck, CircleHelp, GitCommitHorizontal, GitMerge, GitPullRequestArrow, Inbox, Keyboard, ListChecks, OctagonX, Send, ShieldCheck, Swords, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Bot, CheckCheck, CircleHelp, GitCommitHorizontal, GitFork, GitMerge, GitPullRequestArrow, Inbox, Keyboard, ListChecks, OctagonX, Send, ShieldCheck, Swords, TriangleAlert } from 'lucide-react'
 import type { FeedEntry } from '../../../shared/types'
 import { cn } from '../lib/utils'
 
 const icon = (f: FeedEntry): React.JSX.Element => {
   const c = 'size-3.5 shrink-0'
   switch (f.kind) {
+    case 'spawn': return <GitFork className={cn(c, 'text-working')} />
     case 'message': return f.status === 'failed' ? <TriangleAlert className={cn(c, 'text-destructive')} /> : <Send className={cn(c, 'text-done')} />
     case 'delivered': return <Inbox className={cn(c, 'text-done')} />
     case 'done': return <CheckCheck className={cn(c, 'text-done')} />
@@ -26,6 +27,7 @@ const icon = (f: FeedEntry): React.JSX.Element => {
 }
 
 const verb: Record<FeedEntry['kind'], string> = {
+  spawn: 'spawned',
   message: 'messaged',
   delivered: 'reached',
   done: 'reported done to',
@@ -58,7 +60,8 @@ const tone = (f: FeedEntry): Tone => {
     case 'message': return f.status === 'failed' ? 'attention' : 'routine'
     case 'delivered':
     case 'commit':
-    case 'steer': return 'routine'
+    case 'steer':
+    case 'spawn': return 'routine'
     default: return 'milestone'
   }
 }
@@ -66,8 +69,8 @@ const tone = (f: FeedEntry): Tone => {
 const fullTime = (t: number): string => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const shortTime = (t: number): string => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-/** Kinds of feeds saved before the team-lead layer went: their lines are left out. */
-const RetiredKinds = new Set<string>(['spawn', 'waiting'])
+/** Kinds of old saved feeds (the lead-with-subagents 'waiting' status): their lines are left out. */
+const RetiredKinds = new Set<string>(['waiting'])
 
 const GROUP_MS = 2 * 60_000
 const GAP_MS = 10 * 60_000
@@ -75,7 +78,7 @@ const GAP_MS = 10 * 60_000
 function FeedView({ feed }: { feed: FeedEntry[] }): React.JSX.Element {
   const items = [...feed].reverse().filter((f) => !RetiredKinds.has(f.kind)).slice(0, 80)
   if (items.length === 0) {
-    return <div className="px-3 py-4 text-sm text-faint">Messages, questions and reports appear here.</div>
+    return <div className="px-3 py-4 text-sm text-faint">Spawns, messages and reports appear here.</div>
   }
   const rows: React.JSX.Element[] = []
   items.forEach((f, i) => {

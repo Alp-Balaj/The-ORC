@@ -39,7 +39,7 @@ export function EmptyState({ hasRepo, hasMission, selected, sidebarOpen, openSid
         <TerminalSquare className="size-5" />
       </div>
       <h2 className="text-lg font-semibold text-foreground">{hasRepo ? 'Start your first mission' : 'Add a repository to begin'}</h2>
-      <p className="mt-1.5 text-base leading-relaxed text-muted-foreground">Each mission runs a coordinator, a real Claude Code session you talk to, and the Claude Code subagents it runs.</p>
+      <p className="mt-1.5 text-base leading-relaxed text-muted-foreground">Each mission runs a coordinator, a real Claude Code session you talk to, and the worker sessions it spawns, which you can click into.</p>
       <div className="accent-rule mt-5 w-full" aria-hidden />
       <ol className="mt-3 w-full space-y-1 rounded-lg border bg-card p-1.5 text-left text-sm">
         {steps.map((s, i) => (

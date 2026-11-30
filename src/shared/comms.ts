@@ -4,7 +4,7 @@ import type { AgentView, MissionView } from './types.ts'
 export type HumanState = 'waiting' | 'running' | 'done' | 'stopped'
 export interface HumanStatus {
   state: HumanState
-  /** Short reason, e.g. "question", "approval", "diff review", "merge conflict". */
+  /** Short reason, e.g. "question", "approval", "diff review", "merge conflict", "stuck: idle 12 min without reporting". */
   reason: string | null
   /** Label to show: "Waiting on you · question". */
   label: string
@@ -19,6 +19,8 @@ const mk = (state: HumanState, reason: string | null): HumanStatus => ({
 export function agentHumanStatus(a: AgentView): HumanStatus {
   if (a.status === 'exited') return mk(a.exitKind === 'crashed' ? 'waiting' : 'stopped', a.exitKind === 'crashed' ? 'crashed' : null)
   if (a.status === 'needs-you') return mk('waiting', a.question ? 'question' : 'approval')
+  if (a.merge === 'conflict') return mk('running', 'resolving merge conflict')
+  if (a.stuck) return mk('waiting', `stuck: ${a.stuck.reason}`)
   if (a.status === 'done') return mk('done', a.report?.needsFromHuman ? null : null)
   if (a.status === 'idle') return mk('running', 'idle')
   return mk('running', null)
@@ -35,6 +37,7 @@ export function missionHumanStatus(m: MissionView): HumanStatus {
   if (m.split?.status === 'pending') return mk('waiting', 'split approval')
   if (m.verifier?.status === 'done' && !m.integrated && !m.mergedToMain && list.length > 0 && list.every((a) => a.status === 'done' || a.status === 'exited')) return mk('waiting', 'review and integrate')
   if (m.integrated) return mk('waiting', 'merge to main')
+  if (list.length > 0 && list.every((a) => a.role === 'coordinator' || a.status === 'done' || a.status === 'exited') && list.some((a) => a.role === 'worker')) return mk('done', 'all workers reported')
   return mk('running', null)
 }
 
@@ -57,7 +60,7 @@ export function sinceAway(missions: MissionView[], since: number): { finished: s
   let running = 0
   for (const m of missions) {
     for (const f of m.feed) if (f.at > since && (f.kind === 'done' || (f.kind === 'main' && f.status === 'ok'))) finished.push(`${m.name}: ${f.kind === 'done' ? `${f.from} reported done` : f.text}`)
-    if (m.state === 'running') for (const a of m.agents) if (a.role === 'coordinator' && agentHumanStatus(a).state === 'running') running++
+    if (m.state === 'running') for (const a of m.agents) if (a.role !== 'merger' && agentHumanStatus(a).state === 'running') running++
   }
   return { finished, running, waiting: waitingItems(missions) }
 }

@@ -71,13 +71,15 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   const missionRow = (id: string): string => `document.querySelector('[data-testid=mission][data-mission=${JSON.stringify(view(id).name)}] button')`
   const openMission = (id: string): Promise<void> => js(`(() => { const b = ${missionRow(id)}; if (b && b.getAttribute('aria-expanded') !== 'true') b.click() })()`)
 
-  // Mission 1: coordinator with a planned split (the subagents are its own; the replay fakes only the coordinator).
+  const sessionName = (mid: string, agent: string): string => view(mid).agents.find((a) => a.name === agent)!.sessionName
+  // Mission 1: the coordinator spawns two real worker sessions (navbar, post-api) after the plan is approved.
   for (const a of ['coordinator']) hook(m1, a, { hook_event_name: 'SessionStart' })
   hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'build the social feed' })
-  // Plan check: the split waits for the human's approval in the UI.
+  // Plan check: spawning is refused until the human approves the split in the UI.
+  check('plan check refuses spawn before a split', /propose_split/.test(await missions.spawnAgent(t(m1, 'coordinator'), 'navbar', 'x')))
   missions.proposeSplit(t(m1, 'coordinator'), 'navbar and post API in parallel', [
     { name: 'navbar', task: 'Build the navbar in src/nav.' },
-    { name: 'coordinator', task: 'Build the post API in src/api.' }
+    { name: 'post-api', task: 'Build the post API in src/api.' }
   ])
   hook(m1, 'coordinator', { hook_event_name: 'Stop' })
   await openMission(m1)
@@ -87,10 +89,19 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=approve-split]')?.click()`)
   await sleep(700)
   check('Approve in the UI approves the split', view(m1).split?.status === 'approved')
-  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: '[The ORC] The human approved your plan. Start your subagents now.' })
-  hook(m1, 'coordinator', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
-  hook(m1, 'coordinator', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
-  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'use the brand colours from tokens.css' })
+  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: '[The ORC] The human approved your split. Spawn the workers now with spawn_agent.' })
+  const spawned = await missions.spawnAgent(t(m1, 'coordinator'), 'navbar', 'Build the navbar in src/nav.')
+  check('after approval the coordinator spawns a worker session', /Started worker/.test(spawned), spawned)
+  await missions.spawnAgent(t(m1, 'coordinator'), 'post-api', 'Build the post API in src/api.')
+  hook(m1, 'coordinator', { hook_event_name: 'Stop' })
+  for (const a of ['navbar', 'post-api']) {
+    hook(m1, a, { hook_event_name: 'SessionStart' })
+    hook(m1, a, { hook_event_name: 'UserPromptSubmit', prompt: view(m1).agents.find((x) => x.name === a)!.task })
+  }
+  hook(m1, 'navbar', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
+  hook(m1, 'post-api', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
+  hook(m1, 'navbar', { hook_event_name: 'UserPromptSubmit', prompt: 'use the brand colours from tokens.css' })
+  hook(m1, 'navbar', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
   await js(`localStorage.setItem('orc.questionModal', 'off')`)
 
   // Mission 2: idle. Mission 3 (space b): coordinator only.
@@ -99,11 +110,16 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   missions.askHuman(t(m2, 'coordinator'), 'Should follows be public or private by default?', ['Public', 'Private'])
   hook(m3, 'coordinator', { hook_event_name: 'SessionStart' })
   hook(m3, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'add a doc file' })
-  // Space b, no check: the coordinator's work sits in its mission worktree; Integrate commits and merges it.
-  writeFileSync(join(view(m3).worktree, 'doc.txt'), `replay ${stamp}\n`)
-  // The space's gate runs on the mission worktree after the commit.
-  await js(`window.orc.setGateCommand(${JSON.stringify(spaceB)}, 'true')`)
-  // The coordinator says it is done: integrate_mission commits the worktree and starts the Verifier (faked above).
+  // Space b, no check: a worker's change is committed by the app and merged into the mission branch on report_done.
+  await js(`window.orc.setGateCommand(${JSON.stringify(spaceB)}, 'test -f doc.txt')`)
+  await missions.spawnAgent(t(m3, 'coordinator'), 'doc', 'Write doc.txt')
+  const docCwd = view(m3).agents.find((a) => a.name === 'doc')!.cwd
+  writeFileSync(join(docCwd, 'doc.txt'), `replay ${stamp}\n`)
+  missions.reportDone(t(m3, 'doc'), 'Wrote doc.txt')
+  await missions.gitWork
+  check('the app committed and merged the worker', view(m3).merged.join() === 'doc' && view(m3).agents.find((a) => a.name === 'doc')?.merge === 'merged')
+  check('the gate ran after the merge', view(m3).gate?.ok === true, JSON.stringify(view(m3).gate))
+  // The coordinator says it is done: integrate_mission starts the Verifier (faked above).
   const doneReply = await missions.integrateMission(t(m3, 'coordinator'), [])
   check('integrate_mission commits and starts the Verifier', !!view(m3).integrationCommit && /Verifier/.test(doneReply), doneReply.slice(0, 120))
   for (const end = Date.now() + 5000; Date.now() < end && view(m3).verifier?.status !== 'done'; await sleep(200));
@@ -190,9 +206,9 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     ;(mm as unknown as { integrations: MissionView['integrations'] }).integrations = state ? [fakeEntry(1, 'a1b2c3d', true)] : []
   }
   const fakeEntry = (n: number, commit: string, inMain: boolean): MissionView['integrations'][number] => ({
-    n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000',
+    n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000', leads: ['api'], branches: ['orc/demo/api'],
     gate: { ok: n !== 2, command: 'pnpm typecheck' }, verifier: { status: 'done', verdict: n === 2 ? 'CONCERNS' : 'PASS' },
-    summary: n === 1 ? 'First integration: 1 subagent merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
+    summary: n === 1 ? 'First integration: 1 worker merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
     stats: { files: n + 2, added: n * 40, removed: n * 7, commits: n }, inMain, diffError: null })
   const setIntegrations = (id: string, list: MissionView['integrations']): void => {
     ;(missions as unknown as { missions: Map<string, { integrations: MissionView['integrations'] }> }).missions.get(id)!.integrations = list
@@ -237,7 +253,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // A busy mission: a burst of hook events while its tree is on screen. The nodes must stay
   // measured and visible (React Flow hides unmeasured nodes; a blank tree was seen).
   for (let i = 0; i < 30; i++) {
-    hook(m1, 'coordinator', { hook_event_name: i % 2 ? 'PostToolUse' : 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `/x/src/nav/f${i}.tsx` } })
+    hook(m1, 'navbar', { hook_event_name: i % 2 ? 'PostToolUse' : 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `/x/src/nav/f${i}.tsx` } })
     await sleep(12)
   }
   await sleep(1500)
@@ -247,11 +263,11 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     const vis = nodes.filter((n) => getComputedStyle(n).visibility === 'visible').length;
     const inside = nodes.filter((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= panel.left - 1 && r.right <= panel.right + 1 && r.top >= panel.top - 1 && r.bottom <= panel.bottom + 1 }).length;
     return { vis, inside } })()`)
-  check('after a burst of updates every tree node is visible and inside the panel', visible.vis === 1 && visible.inside === 1, JSON.stringify(visible))
+  check('after a burst of updates every tree node is visible and inside the panel', visible.vis === 3 && visible.inside === 3, JSON.stringify(visible))
   check('two spaces listed', (await count('[data-testid=space]')) === 2, String(await count('[data-testid=space]')))
   check('three missions listed', (await count('[data-testid=mission]')) === 3)
   check('the sidebar has no lead/agent rows, only main session, missions and Up next', (await count('[data-testid=agent-card]')) === 0 && (await count('[data-testid=main-session-entry]')) === 2 && (await count('[data-testid=queue]')) === 2)
-  check('mission 1 tree has one node (the coordinator)', (await count('[data-testid=tree-node]')) === 1)
+  check('mission 1 tree has three nodes (the coordinator and its two workers)', (await count('[data-testid=tree-node]')) === 3)
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
   const collapsedCards = await count('[data-testid=agent-card]')
@@ -262,7 +278,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('…and clicking it again keeps it selected', (await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)).includes(view(m1).name))
   const statusOf = (agent: string): Promise<string> =>
     js<string>(`document.querySelector('[data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')?.dataset.status ?? ''`)
-  const want: Record<string, string> = { coordinator: 'needs-you' }
+  const want: Record<string, string> = { coordinator: 'idle', navbar: 'working', 'post-api': 'needs-you' }
   for (const [a, s] of Object.entries(want)) check(`tree node ${a} is ${s}`, (await statusOf(a)) === s, await statusOf(a))
   await shot('header-waiting')
   // Narrow window: the header and the page must not scroll sideways.
@@ -353,6 +369,19 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('its terminal shows its own session', term.includes('fake session') && term.includes('coordinator'), term.slice(0, 80))
   await shot('replay-coordinator-selected')
 
+  // Click a worker's tree node: its own terminal opens, a real session the human can type into.
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=navbar]')?.click()`)
+  await sleep(1000)
+  const headW = await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)
+  check('clicking a worker tree node shows its terminal', headW === 'navbar', headW)
+  const termW = await js<string>(`document.querySelector('[data-testid=terminal] .xterm-rows')?.textContent ?? ''`)
+  check('its terminal shows its own session', termW.includes('fake session') && termW.includes('navbar'), termW.slice(0, 80))
+  await shot('replay-worker-selected')
+  const edgesW = await settle('.react-flow__edge', (n) => n >= 2)
+  check('tree edges: one spawn edge per worker', edgesW >= 2, String(edgesW))
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
+  await sleep(600)
+
   // Copy from a terminal: select, then Ctrl+C copies instead of interrupting. The owner's
   // clipboard is put back afterwards.
   const savedClipboard = clipboard.readText()
@@ -368,6 +397,14 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   clipboard.writeText(savedClipboard)
   check('Ctrl+C with text selected copies it from the terminal', copied.includes('fake session') && copied.includes('coordinator') && cleared, copied.slice(0, 80))
   check('…and does not interrupt the session', view(m1).agents.find((a) => a.name === 'coordinator')!.status !== 'exited')
+
+  // Stop one worker (through IPC): only that worker ends and leaves the tree.
+  await js(`window.orc.stopWorker(${JSON.stringify(m1)}, 'navbar')`)
+  await sleep(1000)
+  const navbar = view(m1).agents.find((a) => a.name === 'navbar')!
+  check('Stop worker ends only that worker', navbar.status === 'exited' && navbar.shutDown === true && view(m1).state === 'running', `${navbar.status} ${view(m1).state}`)
+  check('…and its tree node is removed', (await count('[data-testid=tree-node][data-agent=navbar]')) === 0)
+  check('…while the other worker is still there', (await count('[data-testid=tree-node][data-agent=post-api]')) === 1)
 
   // Space b's mission, then stop mission 2 through its button.
   hook(m3, 'coordinator', { hook_event_name: 'Stop' })
@@ -433,7 +470,6 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(300)
   await shot('header-ready-to-merge')
   check('Integrate puts the mission on the ORC branch', /On the ORC branch|Integrated into/.test(await waitText('[data-testid=merge-result]', /ORC branch|orc-integration/)) && !!view(m3).integrated)
-  check('the gate ran on the integrated mission', view(m3).gate?.ok === true, JSON.stringify(view(m3).gate))
   await sleep(800)
   await shot('replay-integrate-screen-ahead-of-main')
   check('Integrate screen flags the ORC branch as ahead of main', (await textOf('[data-testid=ahead-of-main-note]')).includes('ahead of main'))
@@ -536,6 +572,12 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(400)
   await viaMenu('stop-mission')
   await sleep(1000)
+  // A stopped mission keeps the workers Stop ended; dismissing removes one.
+  check('a stopped mission still shows its exited worker in the tree', (await count('[data-testid=tree-node][data-agent=post-api]')) === 1)
+  await js(`window.orc.dismissAgent(${JSON.stringify(m1)}, 'post-api')`)
+  await sleep(800)
+  check('dismissing removes the exited worker', (await count('[data-testid=tree-node][data-agent=post-api]')) === 0 && view(m1).agents.find((a) => a.name === 'post-api')!.dismissed === true)
+  await shot('replay-dismissed')
   // Main selected: the repo's coordinators, one per mission.
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(1000)
