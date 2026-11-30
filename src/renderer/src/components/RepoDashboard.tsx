@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Compass, GitBranch, Play } from 'lucide-react'
+import { AlertTriangle, Check, Compass, GitBranch, History, Play } from 'lucide-react'
 import { shownAgents, type MainSessionView, type MissionView, type QueueItem, type QueueView, type SpaceView } from '../../../shared/types'
 import { agentTier, missionAttention, tierBg, type Tier } from '../lib/attention'
 import { ago, cn, formatTokens } from '../lib/utils'
@@ -33,13 +33,14 @@ function waitingItems(ms: MissionView[]): WaitItem[] {
 }
 
 /** One repo's overview, in priority order: main session, what waits on you, missions, backlog, activity. */
-export function RepoDashboard({ root, space, missions, main, onOpenMission, onOpenMain }: {
+export function RepoDashboard({ root, space, missions, main, onOpenMission, onOpenMain, onOpenHistory }: {
   root: string
   space: SpaceView | undefined
   missions: MissionView[]
   main: MainSessionView | undefined
   onOpenMission: (id: string) => void
   onOpenMain: () => void
+  onOpenHistory?: () => void
 }): React.JSX.Element {
   const [queue, setQueue] = useState<QueueView | null>(null)
   const [queueState, setQueueState] = useState<'loading' | 'ok' | 'error'>('loading')
@@ -103,11 +104,12 @@ export function RepoDashboard({ root, space, missions, main, onOpenMission, onOp
   return (
     <div className="min-h-0 flex-1 overflow-y-auto" data-testid="repo-dashboard">
       <div className="mx-auto w-full max-w-3xl px-6 py-6">
-        <header className="pb-5">
-          <div className="min-w-0">
+        <header className="flex items-start gap-3 pb-5">
+          <div className="min-w-0 flex-1">
             <h2 className="text-base font-semibold tracking-tight">{name}</h2>
             <p className="mt-0.5 truncate font-mono text-[11px] text-faint" title={root}>{root}</p>
           </div>
+          {onOpenHistory && <Button size="sm" variant="outline" className="shrink-0 text-xs" data-testid="dash-open-history" onClick={onOpenHistory}><History /> History</Button>}
         </header>
 
         {/* Main session: the owner's entry point. */}

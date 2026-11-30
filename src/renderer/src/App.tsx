@@ -12,6 +12,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { AccountsScreen } from './components/AccountsScreen'
 import { Sidebar } from './components/Sidebar'
 import { RepoDashboard } from './components/RepoDashboard'
+import { HistoryBrowser } from './components/HistoryBrowser'
 import { PlanUsageHeader } from './components/PlanUsageHeader'
 import { HeaderSettingsMenu } from './components/HeaderSettingsMenu'
 import { OrcMark } from './components/OrcMark'
@@ -122,6 +123,7 @@ export function App(): React.JSX.Element {
   const mainSelected = mainRoot !== null
   const mainTid = main?.terminalId ?? ''
   // Keyboard: the quick switcher or the cheat sheet (one at a time), and whether the sidebar shows.
+  const [historyRoot, setHistoryRoot] = useState<string | null>(null)
   const [dialog, setDialog] = useState<'palette' | 'shortcuts' | 'accounts' | null>(null)
   const dialogFromTerminal = useRef(false)
   const jumpRef = useRef<() => void>(() => {})
@@ -343,6 +345,7 @@ export function App(): React.JSX.Element {
   // A repo disconnected while its dashboard or main session was open: fall back to the next repo (or the empty state).
   useEffect(() => {
     if (dashRoot && !roots.includes(dashRoot)) setDashRoot(null)
+    if (!dashRoot && historyRoot) setHistoryRoot(null)
     if (mainRoot && !roots.includes(mainRoot)) setMainRoot(null)
   })
   const currentRoot = dashRoot ?? mainRoot ?? mission?.repoPath ?? roots[0] ?? null
@@ -788,7 +791,9 @@ export function App(): React.JSX.Element {
           />
         )}
         {!mainSelected && !dashRoot && mission && <SplitPanel mission={mission} />}
-        {dashRoot ? (
+        {dashRoot && historyRoot === dashRoot ? (
+          <HistoryBrowser root={dashRoot} onBack={() => setHistoryRoot(null)} />
+        ) : dashRoot ? (
           <RepoDashboard
             root={dashRoot}
             space={spaces.find((s) => s.root === dashRoot)}
@@ -796,6 +801,7 @@ export function App(): React.JSX.Element {
             main={mains[dashRoot]}
             onOpenMission={selectMission}
             onOpenMain={() => selectMain(dashRoot)}
+            onOpenHistory={() => setHistoryRoot(dashRoot)}
           />
         ) : !mainSelected && merged && merged.sel === missionId && view === 'main-merge' ? (
           <MergedScreen repo={merged.repo} branch={merged.branch} message={merged.message} onDone={() => { setMerged(null); setView('terminal') }} />
