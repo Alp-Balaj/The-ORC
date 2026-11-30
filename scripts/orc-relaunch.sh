@@ -11,7 +11,17 @@ echo "--- $(date '+%F %T') relaunch: waiting for pid $pid, app dir $app"
 for _ in $(seq 1 67); do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
 # The app force-exits itself after a few seconds; if it is still here after 20s (event loop wedged), SIGKILL it.
 # State was saved before quit began, and sessions resume from it on the next launch.
-if kill -0 "$pid" 2>/dev/null; then echo "old pid $pid still alive after 20s; SIGKILL"; kill -9 "$pid" 2>/dev/null; sleep 1; fi
+descendants() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; descendants "$c"; done; }
+if kill -0 "$pid" 2>/dev/null; then
+  # Only the old app's own process tree: stop its claude/pty children first (SIGTERM, then SIGKILL) so they release
+  # their sessions and worktrees; the sessions resume from the saved state. Snapshot before killing the parent.
+  kids=$(descendants "$pid" | tr '\n' ' ')
+  echo "old pid $pid still alive after 20s; stopping its children ($kids) then SIGKILL"
+  [ -n "$kids" ] && kill -TERM $kids 2>/dev/null
+  sleep 2
+  [ -n "$kids" ] && kill -KILL $kids 2>/dev/null
+  kill -9 "$pid" 2>/dev/null; sleep 1
+fi
 kill -0 "$pid" 2>/dev/null && echo "old pid $pid still alive; starting anyway"
 cd "$app" || { echo "cannot cd to $app"; exit 1; }
 # Inherited from the old app, not wanted by the new one.
