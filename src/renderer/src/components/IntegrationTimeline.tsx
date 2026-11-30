@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CircleCheck, CircleX, GitMerge, X } from 'lucide-react'
+import { AlertTriangle, CircleCheck, CircleX, GitMerge, X } from 'lucide-react'
 import type { DiffView as Diff, IntegrationEntry, MissionView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
@@ -11,11 +11,27 @@ export const openIntegrations = (missionId: string): void => { window.dispatchEv
 
 const ago = (t: number): string => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-function Chip({ ok, label }: { ok: boolean | null; label: string }): React.JSX.Element {
-  const Icon = ok ? CircleCheck : CircleX
+/** Small note: the ORC branch holds integrations that are not in main yet. Null when there is nothing ahead. */
+export function AheadOfMainNote({ mission, className }: { mission: Pick<MissionView, 'integrations'>; className?: string }): React.JSX.Element | null {
+  const ahead = mission.integrations.filter((e) => !e.inMain).length
+  if (!ahead) return null
+  const latest = mission.integrations[mission.integrations.length - 1]
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]', ok === null ? 'text-muted-foreground' : ok ? 'text-done' : 'text-error')}>
-      {ok !== null && <Icon className="size-3" />}{label}
+    <span className={cn('rounded-full bg-waiting/15 px-2 py-0.5 text-[11px] text-waiting', className)} data-testid="ahead-of-main-note">
+      ORC branch is ahead of main: integration {latest.n} ({latest.commit.slice(0, 7)}) is not merged yet
+    </span>
+  )
+}
+
+type Tone = 'ok' | 'warn' | 'bad' | null
+const toneClass: Record<NonNullable<Tone>, string> = { ok: 'text-done', warn: 'text-waiting', bad: 'text-error' }
+const verdictTone = (v: string | null, status: string): Tone => (status !== 'done' ? 'bad' : v === 'PASS' || v === 'done' ? 'ok' : v === 'CONCERNS' ? 'warn' : 'bad')
+
+function Chip({ tone, label }: { tone: Tone; label: string }): React.JSX.Element {
+  const Icon = tone === 'bad' ? CircleX : tone === 'warn' ? AlertTriangle : CircleCheck
+  return (
+    <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]', tone ? toneClass[tone] : 'text-muted-foreground')} data-tone={tone ?? 'none'}>
+      {tone && <Icon className="size-3" />}{label}
     </span>
   )
 }
@@ -41,9 +57,9 @@ function Details({ mission, e, latest }: { mission: MissionView; e: IntegrationE
       </div>
       <p className="text-sm">{e.summary}</p>
       <div className="flex flex-wrap gap-1.5">
-        <Chip ok={e.gate ? e.gate.ok : null} label={e.gate ? (e.gate.ok ? 'Gate passed' : 'Gate failed') : 'No gate result'} />
-        <Chip ok={e.verifier ? e.verifier.status === 'done' && (verdict === 'PASS' || verdict === 'CONCERNS' || verdict === 'done') : null} label={e.verifier ? `Verifier: ${verdict}` : 'Verifier not run'} />
-        <Chip ok={e.inMain} label={e.inMain ? 'In main' : 'Not in main yet'} />
+        <Chip tone={e.gate ? (e.gate.ok ? 'ok' : 'bad') : null} label={e.gate ? (e.gate.ok ? 'Gate passed' : 'Gate failed') : 'No gate result'} />
+        <Chip tone={e.verifier ? verdictTone(verdict, e.verifier.status) : null} label={e.verifier ? `Verifier: ${verdict}` : 'Verifier not run'} />
+        <Chip tone={e.inMain ? 'ok' : 'warn'} label={e.inMain ? 'In main' : 'Not in main yet'} />
       </div>
       <div className="text-xs">
         <div className="mb-1 text-muted-foreground">Merged leads</div>
@@ -56,7 +72,7 @@ function Details({ mission, e, latest }: { mission: MissionView; e: IntegrationE
           Diff summary{e.n > 1 ? ` vs integration ${e.n - 1}` : ''}
           {diff && diff.patch && <Button size="sm" variant="ghost" onClick={() => setShowPatch((v) => !v)}>{showPatch ? 'Hide patch' : 'Show patch'}</Button>}
         </div>
-        {err ? <span className="text-error">{err}</span> : !diff ? <span className="text-muted-foreground">Loading…</span> : diff.files.length === 0 ? <span className="text-muted-foreground">No file changes.</span> : (
+        {err || e.diffError ? <span className="text-error" data-testid="integration-diff-unavailable">Diff unavailable: {err ?? e.diffError}</span> : !diff ? <span className="text-muted-foreground">Loading…</span> : diff.files.length === 0 ? <span className="text-muted-foreground">No file changes.</span> : (
           <ul className="space-y-0.5 font-mono">
             {diff.files.map((f) => <li key={f.path} className="flex gap-2"><span className="min-w-0 flex-1 truncate">{f.path}</span><span className="text-done">+{f.added}</span><span className="text-error">−{f.removed}</span></li>)}
           </ul>
