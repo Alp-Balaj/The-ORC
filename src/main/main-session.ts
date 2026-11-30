@@ -17,6 +17,7 @@ const MainAllowTools = [
   'mcp__orc__merge_to_main',
   'mcp__orc__push',
   'mcp__orc__stop_mission',
+  'mcp__orc__run_app',
   'mcp__orc__missions_summary',
   'mcp__orc__search_history',
   'SendMessage',
