@@ -20,7 +20,7 @@ export const useIntegratedFor = (agentName: string): IntegratedState | null => u
 /** One small glyph for both the sidebar and the tree: solid = on the ORC branch, dimmed with a dot = changed since. */
 export function IntegratedBadge({ state, className }: { state: IntegratedState; className?: string }): React.JSX.Element {
   const n = state.count > 1 ? ` (integration ${state.count} of ${state.count})` : ''
-  const title = (state.changed ? `Integrated at ${state.sha}${n}; changed since` : `Integrated into the ORC branch at ${state.sha}${n}`) + ' · click for the history'
+  const title = (state.changed ? `Integrated at ${state.sha}${n}; changed since` : `Integrated into the ORC branch at ${state.sha}${n}`) + (state.inMainBehind ? ' · ORC branch is ahead of main' : '') + ' · click for the history'
   return (
     <span
       className={cn('relative inline-flex shrink-0 cursor-pointer', state.changed ? 'text-muted-foreground' : 'text-primary', className)}
@@ -29,9 +29,10 @@ export function IntegratedBadge({ state, className }: { state: IntegratedState; 
       role="button"
       tabIndex={0}
       onClick={(e) => { e.stopPropagation(); openIntegrations(state.missionId) }}
-      onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); openIntegrations(state.missionId) } }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openIntegrations(state.missionId) } }}
       data-testid="integrated-badge"
       data-integrated={state.changed ? 'changed' : 'yes'}
+      data-ahead-of-main={state.inMainBehind ? 'yes' : 'no'}
     >
       <GitMerge className={cn('size-3', state.changed && 'opacity-60')} />
       {state.count > 1 && <span className="ml-0.5 text-[10px] tabular-nums">{state.count}</span>}

@@ -126,7 +126,7 @@ function migratedEntry(i: IntegratedView, merged: string[], gate: Mission['gate'
     n: 1, commit: i.commit, at: i.at, integrationCommit: i.integrationCommit, leads: [...merged], branches: [],
     gate: gate && !gate.running ? { ok: gate.ok, command: gate.command } : null,
     verifier: verifier && verifier.status !== 'running' ? { status: verifier.status, verdict } : null,
-    summary: 'Integration recorded before the history existed.', stats: null, inMain
+    summary: 'Integration recorded before the history existed.', stats: null, inMain, diffError: null
   }
 }
 
@@ -195,7 +195,7 @@ export class Missions implements ControlHandlers {
   launcher: Launcher = (args) => ({ command: 'claude', args })
   /** Git operations. Tests swap in fakes. */
   git: Pick<typeof gitOps, 'addWorktree' | 'branchesUnder' | 'currentBranch' | 'repoRoot'> &
-    Pick<typeof missionGit, 'commitAll' | 'ensureIntegration' | 'mergeIntoIntegration' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'diffRange' | 'cleanupMission' | 'branchDiff' | 'prepareConflict' | 'startConflictMerge' | 'landMerge' | 'concludeMerge' | 'discardMerge' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge'> = { ...gitOps, ...missionGit }
+    Pick<typeof missionGit, 'commitAll' | 'ensureIntegration' | 'mergeIntoIntegration' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'diffIntegration' | 'isOnBranch' | 'cleanupMission' | 'branchDiff' | 'prepareConflict' | 'startConflictMerge' | 'landMerge' | 'concludeMerge' | 'discardMerge' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge'> = { ...gitOps, ...missionGit }
 
   private readonly terminals: TerminalHost
   private readonly changed: (missions: MissionView[]) => void
@@ -779,15 +779,19 @@ export class Missions implements ControlHandlers {
       gate: m.gate && !m.gate.running ? { ok: m.gate.ok, command: m.gate.command } : null,
       verifier: m.verifier && m.verifier.status !== 'running' ? { status: m.verifier.status, verdict } : null,
       summary: last ? `Merged ${m.merged.length} lead${m.merged.length === 1 ? '' : 's'} since integration ${last.n}.` : `First integration: ${m.merged.length} lead${m.merged.length === 1 ? '' : 's'} merged.`,
-      stats: null, inMain: false
+      stats: null, inMain: false, diffError: null
     }
     m.integrations.push(entry)
-    const base = last ? last.commit : `${commit}^1`
-    void this.git.diffRange(m.repoPath, base, commit).then((d) => {
+    void this.git.diffIntegration(m.repoPath, last ? last.commit : null, commit).then((d) => {
       entry.stats = { files: d.files.length, added: d.files.reduce((a, f) => a + f.added, 0), removed: d.files.reduce((a, f) => a + f.removed, 0), commits: d.commits }
       entry.summary = `${last ? `Since integration ${last.n}: ` : ''}${d.files.length} file${d.files.length === 1 ? '' : 's'} changed, +${entry.stats.added} −${entry.stats.removed}, ${d.commits} commit${d.commits === 1 ? '' : 's'}.`
       this.emit()
-    }).catch(() => {})
+    }).catch((err: unknown) => {
+      entry.diffError = String((err as Error)?.message ?? err)
+      entry.summary = `Diff unavailable: ${oneLine(entry.diffError, 120)}`
+      console.error(`integration ${entry.n} of ${m.name}: diff unavailable: ${entry.diffError}`)
+      this.emit()
+    })
   }
 
   /** Diff of one integration against the mission's previous one (or what it added to the ORC branch). */
@@ -796,7 +800,7 @@ export class Missions implements ControlHandlers {
     const e = m?.integrations.find((x) => x.n === n)
     if (!m || !e) return null
     const prev = m.integrations.find((x) => x.n === n - 1)
-    return this.git.diffRange(m.repoPath, prev ? prev.commit : `${e.commit}^1`, e.commit)
+    return this.git.diffIntegration(m.repoPath, prev ? prev.commit : null, e.commit)
   }
 
   /** Starts a merge agent for a conflict with the ORC branch, in a throwaway merge worktree.
@@ -991,10 +995,14 @@ export class Missions implements ControlHandlers {
     const at = Date.now()
     for (const m of done) {
       m.mergedToMain = { commit: r.commit, at }
-      for (const e of m.integrations) e.inMain = true
       this.record(m, `Merged into ${main}`, `With the ORC branch, commit \`${r.commit}\`.\n\nSessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
       this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
       this.feed(m, { kind: 'main', from: 'you', to: null, text: `merged into ${main} at ${r.commit.slice(0, 8)}`, status: 'ok' })
+    }
+    // Which integrations are in main is read from git (a partial merge can leave later ones out).
+    for (const x of this.missions.values()) {
+      if (x.repoPath !== repo) continue
+      for (const e of x.integrations) e.inMain = await this.git.isOnBranch(repo, e.commit, main).catch(() => false)
     }
     // Legacy missions stacked on a branch that is about to be deleted: its content is in main now.
     const gone = new Set(done.map((x) => missionGit.integrationBranch(x.name)))

@@ -482,8 +482,22 @@ export async function landOrcMerge(repo: string, mission: string, main: string, 
   return r
 }
 
-/** base...head, for the integration history. */
-export const diffRange = rangeDiff
+/** Diff of one integration: against the previous integration's sha, else its first parent; a root
+ *  commit has no base and gives an empty diff. */
+export async function diffIntegration(repo: string, prev: string | null, commit: string): Promise<CombinedDiff> {
+  let base = prev
+  if (!base) {
+    const p = await git(repo, ['rev-parse', '--verify', '-q', `${commit}^1`], { allowFail: true })
+    base = p.code === 0 && p.stdout ? p.stdout : null
+  }
+  if (!base) return { base: '', head: commit, files: [], patch: '', commits: 0 }
+  return rangeDiff(repo, base, commit)
+}
+
+/** Is `sha` on `branch` already (ancestor of it)? False when either is unknown. */
+export async function isOnBranch(repo: string, sha: string, branch: string): Promise<boolean> {
+  return (await git(repo, ['merge-base', '--is-ancestor', sha, branch], { allowFail: true })).code === 0
+}
 
 /** Everything the ORC branch would bring to `main`. */
 export async function orcDiff(repo: string, main: string): Promise<CombinedDiff> {

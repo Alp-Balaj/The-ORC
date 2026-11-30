@@ -185,8 +185,10 @@ export interface IntegrationEntry {
   summary: string
   /** Changed files/lines since the previous integration (null until counted, or for migrated entries). */
   stats: { files: number; added: number; removed: number; commits: number } | null
-  /** On main already (merged to main at or after it). */
+  /** On main already (its sha is an ancestor of main; checked with git after Merge to main). */
   inMain: boolean
+  /** Set when the file counts / diff could not be read (git error text). */
+  diffError: string | null
 }
 
 /** A repository the user has opened. Missions belong to the space of their repo. */

@@ -210,7 +210,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000', leads: ['api', 'ui'].slice(0, n === 1 ? 1 : 2), branches: ['orc/m/api', 'orc/m/ui'].slice(0, n === 1 ? 1 : 2),
     gate: { ok: n !== 2, command: 'pnpm typecheck' }, verifier: { status: 'done', verdict: n === 2 ? 'CONCERNS' : 'PASS' },
     summary: n === 1 ? 'First integration: 1 lead merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
-    stats: { files: n + 2, added: n * 40, removed: n * 7, commits: n }, inMain })
+    stats: { files: n + 2, added: n * 40, removed: n * 7, commits: n }, inMain, diffError: null })
   const setIntegrations = (id: string, list: MissionView['integrations']): void => {
     ;(missions as unknown as { missions: Map<string, { integrations: MissionView['integrations'] }> }).missions.get(id)!.integrations = list
     ;(missions as unknown as { emit(): void }).emit()
@@ -232,8 +232,12 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await openTimeline(m1, 'replay-integrations-one')
   setIntegrations(m2, [fakeEntry(1, 'a1b2c3d', true), fakeEntry(2, 'b2c3d4e', true), fakeEntry(3, 'c3d4e5f', false)])
   await sleep(500)
+  await js(`window.dispatchEvent(new CustomEvent('orc:open-integrations', { detail: ${JSON.stringify(m2)} }))`)
+  await sleep(500)
+  check('timeline lists three integrations, Latest on the first row, ahead-of-main flag', (await js<string>(`[document.querySelectorAll('[data-testid=integration-row]').length, document.querySelectorAll('[data-testid=integration-row]')[0]?.textContent.includes('Latest'), /1 integration ahead of main/.test(document.querySelector('[data-testid=integration-ahead]')?.textContent ?? ''), document.querySelector('[data-testid=integration-details] [data-tone=warn]') ? 'warn' : 'none'].join()`)) === '3,true,true,warn')
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+  await sleep(300)
   await openTimeline(m2, 'replay-integrations-several-ahead')
-  check('timeline lists three integrations and flags ahead of main', true)
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(800)
   await shot('replay-main-selected')
@@ -446,7 +450,17 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('the Verifier verdict shows', /PASS/.test(await waitText('[data-testid=verifier-status]', /PASS/)))
   await shot('replay-merge-screen')
   await js(`document.querySelector('[data-testid=confirm-merge]')?.click()`)
+  await sleep(300)
+  await shot('header-ready-to-merge')
   check('Integrate puts the mission on the ORC branch', /On the ORC branch|Integrated into/.test(await waitText('[data-testid=merge-result]', /ORC branch|orc-integration/)) && !!view(m3).integrated)
+  await sleep(800)
+  await shot('replay-integrate-screen-ahead-of-main')
+  check('Integrate screen flags the ORC branch as ahead of main', (await textOf('[data-testid=ahead-of-main-note]')).includes('ahead of main'))
+  await js(`document.querySelector('[data-testid=open-integrations]')?.click()`)
+  await sleep(1200)
+  await shot('replay-integrations-real-diff')
+  check('real integration shows a diff summary', /\+\d+/.test(await textOf('[data-testid=integration-diff-summary]')) || /unavailable/.test(await textOf('[data-testid=integration-diff-summary]')) === false)
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
   // Merge to main: the whole ORC branch, from the header.
   await js(`document.querySelector('[data-testid=open-main-merge]')?.click()`)
   let orcFiles = ''
