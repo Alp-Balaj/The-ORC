@@ -292,6 +292,15 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(800)
   check('repo dashboard opens with main session and needs-you items', (await count('[data-testid=repo-dashboard]')) === 1 && (await count('[data-testid=dash-main]')) === 1 && (await count('[data-testid=dash-wait-item]')) > 0, String(await count('[data-testid=dash-wait-item]')))
   await shot('replay-repo-dashboard')
+  await sleep(1200)
+  check('overview git graph lists real commits', (await count('[data-testid=overview-commit-row]')) > 3, String(await count('[data-testid=overview-commit-row]')))
+  await js(`document.querySelectorAll('[data-testid=overview-commit-row]')[1]?.click()`)
+  await sleep(900)
+  check('clicking a commit opens its detail', (await count('[data-testid=overview-detail]')) === 1)
+  await shot('replay-overview-commit')
+  await js(`document.querySelector('[data-testid=overview-mission-card]')?.click()`)
+  await sleep(600)
+  await shot('replay-overview-mission')
   // History browser (usability-debate P6): seed two records in the space's records folder, open it from the dashboard, search.
   {
     const dir = missions.recordsDirFor?.(view(m1).repoPath)
@@ -313,6 +322,12 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     await shot('replay-history-search')
     await js(`document.querySelector('[data-testid=history-back]')?.click()`)
     await sleep(400)
+  // A repo with no missions: the second space.
+  await js(`document.querySelector('[data-testid=space][data-space=space-b] [data-testid=space-select]')?.click()`)
+  await sleep(1200)
+  await shot('replay-overview-empty')
+  await js(`document.querySelector('[data-testid=space][data-space=orc-sandbox] [data-testid=space-select]')?.click()`)
+  await sleep(600)
   }
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
