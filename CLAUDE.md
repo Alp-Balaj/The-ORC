@@ -1,10 +1,10 @@
 # The ORC
 
 Desktop app (Electron + React + TypeScript) for running Claude Code **missions**. You talk to one
-coordinator session per mission; it spawns team-lead sessions, each a real interactive `claude` in
-its own git worktree, shown in terminals you can click into and type into. Each lead splits its area
-among Claude Code subagents that write the code (built for fast, continuous delivery: no tests
-unless asked).
+coordinator session per mission, a real interactive `claude` in a terminal you can click into and type
+into. The coordinator splits the work among its own Claude Code subagents, which write the code in one
+shared mission worktree (built for fast, continuous delivery: no tests unless asked). There are no
+team-lead sessions.
 
 - **The plan is `docs/PLAN.md`.** Read it before designing anything.
 - **Where the build stands, and what's next, is `docs/HANDOFF.md`.** Read it at the start of every
@@ -40,8 +40,7 @@ unless asked).
 
 ## Working on The ORC from inside an ORC mission
 
-The owner builds The ORC with The ORC. If your system prompt says you are a coordinator or team lead
-in an ORC mission, then:
+The owner builds The ORC with The ORC. If your system prompt says you are a coordinator in an ORC mission, then:
 - **The ORC you are running in is the owner's live app.** Never quit, kill or restart Electron or
   `claude` processes you didn't start, and never touch `~/.config/the-orc` (its state).
 - **Don't run `pnpm dev` or `electron .` with a window:** the owner's ORC holds the app's
@@ -54,6 +53,6 @@ in an ORC mission, then:
 - **UI work starts with Mobbin research:** look at how comparable apps handle the screen or
   pattern (`mcp__claude_ai_Mobbin__*` tools, pre-approved in `.claude/settings.json`), then design.
 - **Never run the billed tests** (`tests/e2e.sh`, `tests/resume.sh`, the probe).
-- **Team leads never edit `docs/HANDOFF.md`.** Write your notes (what you built, how it works, facts
-  established) to a new file `docs/history/<mission>-<lead>.md`; later sessions find them with
+- **Coordinators (and their subagents) never edit `docs/HANDOFF.md`.** Write your notes (what you built, how it works, facts
+  established) to a new file `docs/history/<mission>-<coordinator>.md`; later sessions find them with
   `mcp__orc__search_history`. Only a dedicated docs pass refreshes HANDOFF.

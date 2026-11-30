@@ -1,17 +1,18 @@
 import type { MissionView } from '../../../shared/types'
 
-/** A mission is ready to integrate (into the ORC branch) when every worker has landed (merged or had nothing to merge),
- *  nothing is waiting on a review/conflict, no agent is still active, and the gate and Verifier
- *  are not mid-run. Nothing merged into main yet, and at least one worker merged. */
+/** A mission is ready to integrate (into the ORC branch) when its coordinator is idle, not mid-turn,
+ *  nothing is running (gate, Verifier, a subagent turn), no review is pending, nothing is on hold, and
+ *  its latest commit is not integrated yet. Nothing merged into main yet. */
 export function missionReady(m: MissionView): boolean {
   if (m.readyHold) return false
-  if (m.mergedToMain || m.merged.length === 0) return false
+  if (m.mergedToMain || m.state !== 'running') return false
+  if (!m.integrationCommit) return false
   if (m.integrated && m.integrated.integrationCommit === m.integrationCommit) return false
-  const workers = m.agents.filter((a) => a.role === 'worker')
-  if (workers.some((a) => a.merge !== 'merged' && a.merge !== 'nothing')) return false
+  const coord = m.agents.find((a) => a.role === 'coordinator')
+  if (!coord || coord.status !== 'idle' || coord.inTurn) return false
   if (m.agents.some((a) => a.inTurn && a.status !== 'exited')) return false
-  if (m.agents.some((a) => a.status === 'starting' || a.status === 'working' || a.status === 'waiting' || a.status === 'needs-you')) return false
   if (m.gate?.running || m.verifier?.status === 'running') return false
+  if (m.review?.status === 'pending') return false
   return true
 }
 

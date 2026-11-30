@@ -1,7 +1,7 @@
 /** Overview screen: git history for the repo home, computed read-only in the main process. */
 export interface OverviewRef {
   name: string
-  /** 'main' = the repo's main branch, 'orc' = ORC/integration branch, 'mission' = orc/<mission>/..., 'lead' = lead branch, 'other' */
+  /** 'main' = the repo's main branch, 'orc' = ORC/integration branch, 'mission' = mission/<mission> (or legacy orc/<mission>/...), 'lead' = legacy worker branch (orc/<mission>/<agent>), 'other' */
   kind: 'main' | 'orc' | 'mission' | 'lead' | 'other' | 'tag'
   head: boolean
 }

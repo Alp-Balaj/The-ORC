@@ -21,7 +21,7 @@ export interface ReplayCtx {
 
 /** ORC_SMOKE_SCENARIO=replay — free. Every session is a fake (`bash` printing a line), and
  *  status comes from hook events fed straight into Missions. Builds two spaces, three
- *  missions, a nested worker and every status, then clicks through the UI and asserts. */
+ *  missions, a coordinator in each and every status, then clicks through the UI and asserts. */
 /** A fake `claude`: prints its session name (and whether it was resumed), then sleeps. */
 export function fakeLauncher(args: string[]): { command: string; args: string[] } {
   const name = args[args.indexOf('--name') + 1]
@@ -70,16 +70,14 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // Selects a mission and opens its cards. Clicking the row of the mission already open closes it.
   const missionRow = (id: string): string => `document.querySelector('[data-testid=mission][data-mission=${JSON.stringify(view(id).name)}] button')`
   const openMission = (id: string): Promise<void> => js(`(() => { const b = ${missionRow(id)}; if (b && b.getAttribute('aria-expanded') !== 'true') b.click() })()`)
-  const sessionName = (mid: string, agent: string): string => view(mid).agents.find((a) => a.name === agent)!.sessionName
 
-  // Mission 1: coordinator → navbar, post-api; post-api → tests (a sub-worker).
+  // Mission 1: coordinator with a planned split (the subagents are its own; the replay fakes only the coordinator).
   for (const a of ['coordinator']) hook(m1, a, { hook_event_name: 'SessionStart' })
   hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'build the social feed' })
-  // Plan check: spawning is refused until the human approves the split in the UI.
-  check('plan check refuses spawn before a split', /propose_split/.test(await missions.spawnAgent(t(m1, 'coordinator'), 'navbar', 'x')))
+  // Plan check: the split waits for the human's approval in the UI.
   missions.proposeSplit(t(m1, 'coordinator'), 'navbar and post API in parallel', [
     { name: 'navbar', task: 'Build the navbar in src/nav.' },
-    { name: 'post-api', task: 'Build the post API in src/api.' }
+    { name: 'coordinator', task: 'Build the post API in src/api.' }
   ])
   hook(m1, 'coordinator', { hook_event_name: 'Stop' })
   await openMission(m1)
@@ -89,41 +87,21 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=approve-split]')?.click()`)
   await sleep(700)
   check('Approve in the UI approves the split', view(m1).split?.status === 'approved')
-  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: '[The ORC] The human approved your split. Spawn the workers now with spawn_agent.' })
-  await missions.spawnAgent(t(m1, 'coordinator'), 'navbar', 'Build the navbar in src/nav.')
-  await missions.spawnAgent(t(m1, 'coordinator'), 'post-api', 'Build the post API in src/api.')
-  await missions.spawnAgent(t(m1, 'post-api'), 'tests', 'Write tests for the post API.')
-  hook(m1, 'coordinator', { hook_event_name: 'Stop' })
-  for (const a of ['navbar', 'post-api', 'tests']) {
-    hook(m1, a, { hook_event_name: 'SessionStart' })
-    hook(m1, a, { hook_event_name: 'UserPromptSubmit', prompt: view(m1).agents.find((x) => x.name === a)!.task })
-  }
-  hook(m1, 'navbar', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
-  hook(m1, 'post-api', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } })
-  hook(m1, 'post-api', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
-  missions.reportDone(t(m1, 'tests'), 'Added 6 tests for posts, likes and follows; all pass.')
-  hook(m1, 'tests', { hook_event_name: 'PostToolUse', tool_name: 'SendMessage', tool_input: { to: sessionName(m1, 'post-api'), summary: 'tests written, 6 passing' }, tool_response: { success: true, message: 'sent' } })
-  hook(m1, 'post-api', { hook_event_name: 'UserPromptSubmit', prompt: `<cross-session-message from="uds:x" from-name="${sessionName(m1, 'tests')}" from-mode="prompting">\ntests written, 6 passing\n</cross-session-message>` })
-  hook(m1, 'post-api', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
-  hook(m1, 'navbar', { hook_event_name: 'PostToolUse', tool_name: 'SendMessage', tool_input: { to: sessionName(m1, 'coordinator'), summary: 'navbar half done' }, tool_response: { success: false, message: "Not sent — no agent named 'x' is reachable." } })
-  hook(m1, 'navbar', { hook_event_name: 'UserPromptSubmit', prompt: 'use the brand colours from tokens.css' })
-  hook(m1, 'navbar', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
+  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: '[The ORC] The human approved your plan. Start your subagents now.' })
+  hook(m1, 'coordinator', { hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: '/x/src/nav/Navbar.tsx' } })
+  hook(m1, 'coordinator', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
+  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'use the brand colours from tokens.css' })
   await js(`localStorage.setItem('orc.questionModal', 'off')`)
   missions.askHuman(t(m1, 'coordinator'), 'Should follows be public or private by default?', ['Public', 'Private'])
 
-  // Mission 2: one worker, idle. Mission 3 (space b): coordinator only.
+  // Mission 2: idle. Mission 3 (space b): coordinator only.
   hook(m2, 'coordinator', { hook_event_name: 'SessionStart' })
   hook(m3, 'coordinator', { hook_event_name: 'SessionStart' })
   hook(m3, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'add a doc file' })
-  // Space b, no check: a worker's change is committed by the app and merged on report_done.
-  await js(`window.orc.setGateCommand(${JSON.stringify(spaceB)}, 'test -f doc.txt')`)
-  await missions.spawnAgent(t(m3, 'coordinator'), 'doc', 'Write doc.txt')
-  const docCwd = view(m3).agents.find((a) => a.name === 'doc')!.cwd
-  writeFileSync(join(docCwd, 'doc.txt'), `replay ${stamp}\n`)
-  missions.reportDone(t(m3, 'doc'), 'Wrote doc.txt')
-  await missions.gitWork
-  check('the app committed and merged the worker', view(m3).merged.join() === 'doc' && view(m3).agents.find((a) => a.name === 'doc')?.merge === 'merged')
-  check('the gate ran after the merge', view(m3).gate?.ok === true, JSON.stringify(view(m3).gate))
+  // Space b, no check: the coordinator's work sits in its mission worktree; Integrate commits and merges it.
+  writeFileSync(join(view(m3).worktree, 'doc.txt'), `replay ${stamp}\n`)
+  execFileSync('git', ['-C', view(m3).worktree, '-c', 'user.name=orc', '-c', 'user.email=orc@localhost', 'add', '-A'])
+  execFileSync('git', ['-C', view(m3).worktree, '-c', 'user.name=orc', '-c', 'user.email=orc@localhost', 'commit', '-q', '-m', 'replay doc'])
   await missions.refreshTokens()
   await sleep(800)
 
@@ -142,7 +120,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await shot('replay-mission-1')
   // The ask_human modal: two pending questions (1 of 2), then snooze, banner reopen, answered elsewhere.
   await js(`localStorage.removeItem('orc.questionModal')`)
-  missions.askHuman(t(m1, 'post-api'), 'The posts table has no author index. Add one now (needs a migration) or leave it for later?', ['Add migration', 'Leave it'])
+  missions.askHuman(t(m1, 'coordinator'), 'The posts table has no author index. Add one now (needs a migration) or leave it for later?', ['Add migration', 'Leave it'])
   await sleep(1800)
   await shot('ask-modal-open-1-of-2')
   check('question modal opens with 1 of 2', (await js<number>(`document.querySelectorAll('[data-testid=question-modal]').length`)) === 1 && (await js<string>(`document.querySelector('[data-testid=question-modal-pager]')?.textContent ?? ''`)).includes('1 of 2'))
@@ -159,7 +137,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=waiting-chip]')?.click()`)
   await sleep(500)
   check('chip click reopens the modal', (await js<number>(`document.querySelectorAll('[data-testid=question-modal]').length`)) === 1)
-  hook(m1, 'post-api', { hook_event_name: 'UserPromptSubmit', prompt: 'Add migration' })
+  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'Add migration' })
   await sleep(500)
   check('answered elsewhere advances the modal', (await js<string>(`document.querySelector('[data-testid=question-modal-text]')?.textContent ?? ''`)).includes('follows be public'))
   await js(`document.querySelector('[data-testid=question-modal-snooze]')?.click()`)
@@ -168,8 +146,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   const modalCount = (): Promise<number> => js<number>(`document.querySelectorAll('[data-testid=question-modal]').length`)
   const typeKey = (): Promise<unknown> => js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))`)
   await typeKey()
-  hook(m1, 'post-api', { hook_event_name: 'UserPromptSubmit', prompt: 'next' })
-  missions.askHuman(t(m1, 'post-api'), 'Typing-pause check: keep the migration reversible?', ['Yes', 'No'])
+  hook(m1, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'next' })
+  missions.askHuman(t(m1, 'coordinator'), 'Typing-pause check: keep the migration reversible?', ['Yes', 'No'])
   await sleep(1000)
   await typeKey()
   await sleep(1000) // 1.0 s after the last key: the first timer has fired, the pause has not elapsed
@@ -180,7 +158,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=question-modal-snooze]')?.click()`)
   await sleep(300)
   await js(`localStorage.setItem('orc.questionModal', 'off')`)
-  hook(m1, 'post-api', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
+  hook(m1, 'coordinator', { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
   await shot('header-mission')
   await toggleMenu(); await sleep(200)
   await shot('header-mission-menu-open')
@@ -207,9 +185,9 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     ;(mm as unknown as { integrations: MissionView['integrations'] }).integrations = state ? [fakeEntry(1, 'a1b2c3d', true)] : []
   }
   const fakeEntry = (n: number, commit: string, inMain: boolean): MissionView['integrations'][number] => ({
-    n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000', leads: ['api', 'ui'].slice(0, n === 1 ? 1 : 2), branches: ['orc/m/api', 'orc/m/ui'].slice(0, n === 1 ? 1 : 2),
+    n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000',
     gate: { ok: n !== 2, command: 'pnpm typecheck' }, verifier: { status: 'done', verdict: n === 2 ? 'CONCERNS' : 'PASS' },
-    summary: n === 1 ? 'First integration: 1 lead merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
+    summary: n === 1 ? 'First integration: 1 subagent merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
     stats: { files: n + 2, added: n * 40, removed: n * 7, commits: n }, inMain, diffError: null })
   const setIntegrations = (id: string, list: MissionView['integrations']): void => {
     ;(missions as unknown as { missions: Map<string, { integrations: MissionView['integrations'] }> }).missions.get(id)!.integrations = list
@@ -254,7 +232,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // A busy mission: a burst of hook events while its tree is on screen. The nodes must stay
   // measured and visible (React Flow hides unmeasured nodes; a blank tree was seen).
   for (let i = 0; i < 30; i++) {
-    hook(m1, 'navbar', { hook_event_name: i % 2 ? 'PostToolUse' : 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `/x/src/nav/f${i}.tsx` } })
+    hook(m1, 'coordinator', { hook_event_name: i % 2 ? 'PostToolUse' : 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `/x/src/nav/f${i}.tsx` } })
     await sleep(12)
   }
   await sleep(1500)
@@ -264,13 +242,11 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     const vis = nodes.filter((n) => getComputedStyle(n).visibility === 'visible').length;
     const inside = nodes.filter((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= panel.left - 1 && r.right <= panel.right + 1 && r.top >= panel.top - 1 && r.bottom <= panel.bottom + 1 }).length;
     return { vis, inside } })()`)
-  check('after a burst of updates every tree node is visible and inside the panel', visible.vis === 4 && visible.inside === 4, JSON.stringify(visible))
+  check('after a burst of updates every tree node is visible and inside the panel', visible.vis === 1 && visible.inside === 1, JSON.stringify(visible))
   check('two spaces listed', (await count('[data-testid=space]')) === 2, String(await count('[data-testid=space]')))
   check('three missions listed', (await count('[data-testid=mission]')) === 3)
   check('the sidebar has no lead/agent rows, only main session, missions and Up next', (await count('[data-testid=agent-card]')) === 0 && (await count('[data-testid=main-session-entry]')) === 2 && (await count('[data-testid=queue]')) === 2)
-  // Finished workers a lead folds into its "+N done" chip count too.
-  const folded = await js<number>(`[...document.querySelectorAll('[data-testid=tree-chip]')].reduce((s, e) => s + (/^\\+(\\d+)/.exec(e.textContent.trim())?.[1] | 0), 0)`)
-  check('mission 1 tree has four nodes (shown + folded)', (await count('[data-testid=tree-node]')) + folded === 4)
+  check('mission 1 tree has one node (the coordinator)', (await count('[data-testid=tree-node]')) === 1)
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
   const collapsedCards = await count('[data-testid=agent-card]')
@@ -281,17 +257,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('…and clicking it again keeps it selected', (await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)).includes(view(m1).name))
   const statusOf = (agent: string): Promise<string> =>
     js<string>(`document.querySelector('[data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')?.dataset.status ?? ''`)
-  const want: Record<string, string> = { coordinator: 'needs-you', navbar: 'working', 'post-api': 'needs-you', tests: 'done' }
+  const want: Record<string, string> = { coordinator: 'needs-you' }
   for (const [a, s] of Object.entries(want)) check(`tree node ${a} is ${s}`, (await statusOf(a)) === s, await statusOf(a))
-  // A done lead whose background subagents start is waiting (not done); the last stop settles it back.
-  hook(m1, 'tests', { hook_event_name: 'Stop' })
-  hook(m1, 'tests', { hook_event_name: 'SubagentStart' })
-  await sleep(500)
-  check('done lead with a running subagent is waiting', (await statusOf('tests')) === 'waiting' && (await count('[data-testid=feed-entry][data-kind=waiting]')) === 1, await statusOf('tests'))
-  await sleep(1200)
-  await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
-  await sleep(600)
-  await shot('replay-waiting')
   await shot('header-waiting')
   // Narrow window: the header and the page must not scroll sideways.
   {
@@ -350,9 +317,6 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   }
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
-  hook(m1, 'tests', { hook_event_name: 'SubagentStop' })
-  await sleep(300)
-  check('…and done again when the last subagent stops', (await statusOf('tests')) === 'done', await statusOf('tests'))
   // React Flow draws edges only after it has measured the nodes: poll, don't read once.
   const settle = async (sel: string, want: (n: number) => boolean): Promise<number> => {
     let n = 0
@@ -363,14 +327,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     }
     return n
   }
-  const edges = await settle('.react-flow__edge', (n) => n >= 4)
-  check('tree edges: 3 spawn edges + message edges', edges >= 4, String(edges))
-  const sub = await js<{ p: number; c: number }>(`(() => {
-    const y = (a) => document.querySelector('.react-flow__node[data-id=' + JSON.stringify(a) + ']')?.getBoundingClientRect().top ?? -1;
-    return { p: y('post-api'), c: y('tests') } })()`)
-  check('the sub-worker sits below its parent', sub.c > sub.p && sub.p > 0, JSON.stringify(sub))
   const kinds = await js<string[]>(`[...document.querySelectorAll('[data-testid=feed-entry]')].map(e => e.dataset.kind + (e.dataset.status ? ':' + e.dataset.status : ''))`)
-  for (const k of ['spawn', 'message:sent', 'message:failed', 'delivered', 'done', 'question', 'steer']) {
+  for (const k of ['question']) {
     check(`feed shows ${k}`, kinds.includes(k), kinds.join(' '))
   }
   // Mission tokens moved from the header into its settings menu.
@@ -381,14 +339,14 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=header-settings]')?.click()`)
   await sleep(300)
 
-  // Click a tree node: the terminal switches.
-  await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
+  // Click the coordinator's tree node: the terminal switches.
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
   await sleep(1000)
   const head = await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)
-  check('clicking the sub-worker tree node shows its terminal', head === 'tests', head)
+  check('clicking the coordinator tree node shows its terminal', head === 'coordinator', head)
   const term = await js<string>(`document.querySelector('[data-testid=terminal] .xterm-rows')?.textContent ?? ''`)
-  check('its terminal shows its own session', term.includes('fake session') && term.includes('tests'), term.slice(0, 80))
-  await shot('replay-subworker-selected')
+  check('its terminal shows its own session', term.includes('fake session') && term.includes('coordinator'), term.slice(0, 80))
+  await shot('replay-coordinator-selected')
 
   // Copy from a terminal: select, then Ctrl+C copies instead of interrupting. The owner's
   // clipboard is put back afterwards.
@@ -403,15 +361,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   const copied = clipboard.readText()
   const cleared = await js<boolean>(`!document.querySelector('[data-testid=terminal]').orcTerm.hasSelection()`)
   clipboard.writeText(savedClipboard)
-  check('Ctrl+C with text selected copies it from the terminal', copied.includes('fake session') && copied.includes('tests') && cleared, copied.slice(0, 80))
-  check('…and does not interrupt the session', view(m1).agents.find((a) => a.name === 'tests')!.status !== 'exited')
-
-  // Messages toggle hides the message edges.
-  await js(`document.querySelector('[data-testid=toggle-messages]')?.click()`)
-  await sleep(500)
-  const spawnEdges = await settle('.react-flow__edge', (n) => n === 3)
-  check('message toggle off leaves only spawn edges', spawnEdges === 3, String(spawnEdges))
-  await js(`document.querySelector('[data-testid=toggle-messages]')?.click()`)
+  check('Ctrl+C with text selected copies it from the terminal', copied.includes('fake session') && copied.includes('coordinator') && cleared, copied.slice(0, 80))
+  check('…and does not interrupt the session', view(m1).agents.find((a) => a.name === 'coordinator')!.status !== 'exited')
 
   // Space b's mission, then stop mission 2 through its button.
   hook(m3, 'coordinator', { hook_event_name: 'Stop' })
@@ -477,6 +428,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(300)
   await shot('header-ready-to-merge')
   check('Integrate puts the mission on the ORC branch', /On the ORC branch|Integrated into/.test(await waitText('[data-testid=merge-result]', /ORC branch|orc-integration/)) && !!view(m3).integrated)
+  check('the gate ran on the integrated mission', view(m3).gate?.ok === true, JSON.stringify(view(m3).gate))
   await sleep(800)
   await shot('replay-integrate-screen-ahead-of-main')
   check('Integrate screen flags the ORC branch as ahead of main', (await textOf('[data-testid=ahead-of-main-note]')).includes('ahead of main'))
@@ -549,15 +501,6 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('Stop app ends it', (await appState())?.status === 'exited')
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
 
-  // Stop one worker (no card UI any more: through IPC): only that worker ends and leaves the tree.
-  await openMission(m1)
-  await sleep(600)
-  await js(`window.orc.stopWorker(${JSON.stringify(m1)}, 'navbar')`)
-  await sleep(1000)
-  const navbar = view(m1).agents.find((a) => a.name === 'navbar')!
-  check('Stop worker ends only that worker', navbar.status === 'exited' && navbar.shutDown === true && view(m1).state === 'running', `${navbar.status} ${view(m1).state}`)
-  check('…and its tree node is removed', (await count('[data-testid=tree-node][data-agent=navbar]')) === 0)
-
   // A failed action that nothing awaits still surfaces (the banner), and the UI survives it.
   await js(`void window.orc.addSpace('/tmp')`)
   await sleep(600)
@@ -583,39 +526,18 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('starting a duplicate mission name shows an error', /already exists/.test(err), err)
   await shot('replay-duplicate-name')
 
-  // A stopped mission keeps the workers Stop ended; the X on an exited card removes one.
   await js(`[...document.querySelectorAll('[data-testid=new-mission-form] button')].find((b) => /Cancel/.test(b.textContent))?.click()`)
   await openMission(m1)
   await sleep(400)
   await viaMenu('stop-mission')
   await sleep(1000)
-  check('a stopped mission still shows its exited workers in the tree', (await count('[data-testid=tree-node][data-agent=post-api]')) === 1)
-  await js(`window.orc.dismissAgent(${JSON.stringify(m1)}, 'post-api')`)
-  await sleep(800)
-  check('dismissing removes the exited worker', (await count('[data-testid=tree-node][data-agent=post-api]')) === 0 && view(m1).agents.find((a) => a.name === 'post-api')!.dismissed === true)
-  await shot('replay-dismissed')
-
-  // Repo coordinators (Main selected): each mission's workers nest under its coordinator. Mission 1 is
-  // stopped by now, so its coordinator starts folded (only its finished worker "tests" is shown).
+  // Main selected: the repo's coordinators, one per mission.
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(1000)
-  const mainNode = (agent: string): Promise<boolean> => js<boolean>(`!!document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')`)
-  const coordM1 = sessionName(m1, 'coordinator')
-  const testsM1 = sessionName(m1, 'tests')
-  const badge = (agent: string): Promise<string> => js<string>(`document.querySelector('[data-testid=tree] [data-agent=${JSON.stringify(agent)}] [data-testid=workers-badge]')?.textContent ?? ''`)
-  check('Main folds a stopped mission: its workers are behind a count', !(await mainNode(testsM1)) && (await badge(coordM1)) === '1 worker', await badge(coordM1))
-  await shot('replay-main-tree-folded')
-  await js(`document.querySelector('[data-testid=tree] button[aria-label="Show ${coordM1} workers"]')?.click()`)
-  await sleep(800)
-  check('showing a folded coordinator brings its workers back', await mainNode(testsM1))
   await shot('replay-main-tree')
   fake(m1, null)
   ;(missions as unknown as { emit(): void }).emit()
   fake(m2, null)
-  check('a running coordinator with no workers says so', await js<boolean>(`!!document.querySelector('[data-testid=tree] [data-agent=${JSON.stringify(sessionName(m2, 'coordinator'))}] [data-testid=no-workers]')`))
-  await js(`document.querySelector('[data-testid=tree] [data-testid=tree-node][data-agent=${JSON.stringify(testsM1)}]')?.click()`)
-  await sleep(800)
-  check('clicking a worker in Main opens its terminal', (await js<string>(`document.querySelector('[data-testid=terminal-head]')?.dataset.agent ?? ''`)) === 'tests')
 
   // app-polish final check: states nobody could screenshot before.
   const esc = (): Promise<void> => js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))`)
@@ -656,210 +578,25 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // Run app: starting (the integration worktree is slow) and failed (it throws).
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: 'node -e "setTimeout(()=>{},60000)" # a deliberately long run command to check truncation in the starting panel' })`)
   await sleep(300)
-  const realEnsure = missions.ensureIntegration.bind(missions)
-  missions.ensureIntegration = async () => { throw new Error('git worktree add failed: fatal: a branch named integration/x is already checked out at /some/very/long/path/to/another/worktree/that/should/wrap/inside/the/error/box') }
+  const realEnsure = missions.missionWorktree.bind(missions)
+  missions.missionWorktree = async () => { throw new Error('git worktree add failed: fatal: a branch named integration/x is already checked out at /some/very/long/path/to/another/worktree/that/should/wrap/inside/the/error/box') }
   await viaBar('run-app')
   await sleep(1500)
   await shot('polish-run-app-failed')
-  missions.ensureIntegration = async (id: string) => { await sleep(4000); return realEnsure(id) }
+  missions.missionWorktree = async (id: string) => { await sleep(4000); return realEnsure(id) }
   await viaBar('run-app')
   await sleep(1500)
   await shot('polish-run-app-starting')
   // Poll until the app is running and the action bar shows Stop app.
   for (let i = 0; i < 30 && !(await hasItem('stop-app')); i++) await sleep(300)
   await viaBar('stop-app'); await sleep(1500)
-  missions.ensureIntegration = realEnsure
+  missions.missionWorktree = realEnsure
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
-  // Ended lead session: the stopped mission's worker, selected.
+  // Ended session: the stopped mission's coordinator, selected.
   await openMission(m1)
   await sleep(500)
-  await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
-  await sleep(900)
-  await shot('polish-ended-session')
   await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
   await sleep(900)
   await shot('polish-ended-coordinator')
-
-  await runWideTree(c, start, stamp)
-  await runNamesTree(c, start, stamp)
 }
 
-/** A wide mission: 1 coordinator, 3 leads, 8 workers (3/3/2). Two of api's workers are done,
- *  so its "+2 done" chip folds them. Screenshots: chip folded, chip open, zoomed out. */
-export async function runWideTree(c: ReplayCtx, start: (repoPath: string, name: string, gating?: string) => Promise<string>, stamp: string): Promise<void> {
-  const { js, shot, check, log, sleep, missions } = c
-  const limits = { max: missions.maxAgentsPerMission, live: missions.liveLimitFor }
-  missions.maxAgentsPerMission = 20
-  missions.liveLimitFor = () => 50
-  try {
-    const m = await start(c.sandbox, `smoke-r-wide-${stamp}`, 'none')
-    const id = (a: string): string => `${m}:${a}`
-    const hook = (a: string, e: Record<string, unknown>): void => void missions.hookEvent(id(a), { transcript_path: c.transcriptFixture, ...e } as never)
-    const tree: Record<string, string[]> = { api: ['auth', 'billing', 'search'], ui: ['dashboard', 'settings', 'onboarding'], docs: ['guide', 'changelog'] }
-    hook('coordinator', { hook_event_name: 'SessionStart' })
-    for (const [lead, workers] of Object.entries(tree)) {
-      await missions.spawnAgent(id('coordinator'), lead, `Lead the ${lead} area.`)
-      for (const w of workers) await missions.spawnAgent(id(lead), w, `Build ${w}.`)
-    }
-    for (const a of Object.entries(tree).flat(2)) hook(a, { hook_event_name: 'SessionStart' })
-    const work = (a: string): void => hook(a, { hook_event_name: 'UserPromptSubmit', prompt: `work on ${a}` })
-    const needs = (a: string): void => hook(a, { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' })
-    for (const a of ['api', 'ui', 'search', 'dashboard', 'settings', 'changelog']) work(a)
-    needs('ui'); needs('settings')
-    missions.reportDone(id('auth'), 'Auth done.')
-    missions.reportDone(id('billing'), 'Billing done.')
-    await missions.gitWork
-    await missions.refreshTokens()
-    const agents = missions.views().find((v) => v.id === m)!.agents.length
-    check('wide mission has 12 agents', agents === 12, String(agents))
-
-    const missionRow = `document.querySelector('[data-testid=mission][data-mission=${JSON.stringify(`smoke-r-wide-${stamp}`)}] button')`
-    await js(`(() => { const b = ${missionRow}; if (b && b.getAttribute('aria-expanded') !== 'true') b.click() })()`)
-    await sleep(800)
-    await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
-    await sleep(1200)
-    const shape = (): Promise<{ nodes: number; folded: number; chips: string[] }> => js(`(() => {
-      const chips = [...document.querySelectorAll('[data-testid=tree-chip]')].map((e) => e.textContent.trim());
-      const folded = chips.reduce((s, t) => s + (/^\\+(\\d+)/.exec(t)?.[1] | 0), 0);
-      return { nodes: document.querySelectorAll('[data-testid=tree-node]').length, folded, chips } })()`)
-    const s1 = await shape()
-    check('wide tree: visible nodes + folded = agents, with a "+2 done" chip', s1.nodes + s1.folded === agents && s1.chips.join() === '+2 done', JSON.stringify(s1))
-    check('wide tree: the done workers are folded', (await js<number>(`document.querySelectorAll('[data-testid=tree-node][data-status=done]').length`)) === 0)
-    await shot('wide-tree-chip-folded')
-
-    // Rendered text size: font-size × zoom, and the on-screen height of the line box.
-    const zoomNow = (): Promise<number> => js<number>(`(() => { const m = /scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? ''); return m ? +m[1] : -1 })()`)
-    const measure = async (): Promise<string> => {
-      const r = await js<Record<string, string>>(`(() => {
-        const z = ${await zoomNow()};
-        const at = (el) => el ? (parseFloat(getComputedStyle(el).fontSize) * z).toFixed(1) + 'px (css ' + getComputedStyle(el).fontSize + ', box h ' + el.getBoundingClientRect().height.toFixed(1) + 'px)' : 'none';
-        const node = (a) => document.querySelector('[data-testid=tree-node][data-agent=' + JSON.stringify(a) + ']');
-        return { zoom: String(z), lead: at(node('api')?.querySelector('span.font-medium')), worker: at(node('search')?.querySelector('span.font-medium')),
-          leadStatus: at(node('api')?.querySelector('.text-muted-foreground span')), workerTokens: at(node('search')?.querySelector('.tabular-nums')),
-          chip: at(document.querySelector('[data-testid=tree-chip]')) } })()`)
-      return JSON.stringify(r)
-    }
-    const sizes = await measure()
-    log(`wide tree text sizes: ${sizes}`)
-
-    // Drag the tree/feed column's left edge 150px wider: the tree and the terminal refit after
-    // the drag, with no ResizeObserver loop error. Double-click resets it.
-    const panel = (): Promise<{ side: number; cols: number; zoom: number }> => js(`(() => ({
-      side: Math.round(document.querySelector('aside [data-testid=side-resize]').parentElement.getBoundingClientRect().width),
-      cols: document.querySelector('[data-testid=terminal]')?.orcTerm?.cols ?? -1,
-      zoom: +(/scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? '')?.[1] ?? -1) }))()`)
-    const before = await panel()
-    log(`side panel before drag: ${JSON.stringify(before)}`)
-    await js(`(async () => {
-      window.__orcErrors = [];
-      window.addEventListener('error', (e) => window.__orcErrors.push(String(e.message)));
-      const h = document.querySelector('[data-testid=side-resize]'); const r = h.getBoundingClientRect();
-      const x0 = r.left + r.width / 2, y = r.top + r.height / 2;
-      const ev = (t, x) => h.dispatchEvent(new PointerEvent(t, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-      ev('pointerdown', x0);
-      for (let i = 1; i <= 15; i++) { ev('pointermove', x0 - 10 * i); await new Promise((r) => requestAnimationFrame(r)); }
-      ev('pointerup', x0 - 150) })()`)
-    await sleep(1000)
-    const after = await panel()
-    log(`side panel after drag: ${JSON.stringify(after)}`)
-    check('dragging the column edge widens it', after.side - before.side >= 140, `${before.side} → ${after.side}`)
-    check('the terminal refits after the drag', after.cols > 0 && after.cols < before.cols, `${before.cols} → ${after.cols} cols`)
-    check('the tree refits after the drag', after.zoom > 0 && after.zoom !== before.zoom, `${before.zoom} → ${after.zoom}`)
-    await shot('side-panel-dragged')
-    await js(`document.querySelector('[data-testid=side-resize]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
-    await sleep(1000)
-    const reset = await panel()
-    // Reset goes to the default (420px, App.tsx SideDefault), not to `before`: a width saved by an earlier run may differ.
-    check('double-clicking the edge resets the width', reset.side === 420 && reset.side < after.side, JSON.stringify(reset))
-    const roErrors = await js<string[]>(`window.__orcErrors`)
-    // Known benign Chromium notice, exact text only; see docs/history/app-polish-final-check.md (Round 3: the cause is not in Sidebar.tsx, it is latent in the tree/terminal layout and masked by tall sidebars).
-    const benignRO = 'ResizeObserver loop completed with undelivered notifications.'
-    const realRO = roErrors.filter((e) => e !== benignRO)
-    check('no ResizeObserver loop error while resizing', !realRO.some((e) => /ResizeObserver/.test(e)), realRO.join(' | '))
-
-    await js(`document.querySelector('[data-testid=tree-chip]')?.click()`)
-    await sleep(1000)
-    const s2 = await shape()
-    check('clicking the chip shows the done workers', s2.nodes === agents && s2.chips.join() === 'hide 2 done', JSON.stringify(s2))
-    await shot('wide-tree-chip-open')
-    await js(`document.querySelector('[data-testid=tree-chip]')?.click()`)
-    await sleep(800)
-    check('clicking it again folds them', (await shape()).nodes === agents - 2)
-
-    // Fit-to-view floors at 0.6: zoom out with ctrl+wheel (a pinch, to React Flow).
-    for (let i = 0; i < 20 && (await zoomNow()) >= 0.5; i++) {
-      await js(`(() => { const p = document.querySelector('.react-flow__pane'); const r = p.getBoundingClientRect();
-        p.dispatchEvent(new WheelEvent('wheel', { deltaY: 20, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 3 })) })()`)
-      await sleep(60)
-    }
-    await sleep(500)
-    const z = await zoomNow()
-    check('the wide tree zooms out below 0.6', z > 0 && z < 0.6, String(z))
-    const farSizes = await measure()
-    log(`wide tree text sizes zoomed out: ${farSizes}`)
-    await shot('wide-tree-zoomed-out')
-  } finally {
-    // Restored even when a step throws, so the raised limits can't leak into the rest of the run.
-    missions.maxAgentsPerMission = limits.max
-    missions.liveLimitFor = limits.live
-  }
-}
-
-/** Tree polish: an idle coordinator whose leads still work (reads "waiting on leads"), sibling leads
- *  with long similar names, a worker under one lead, and a lead with no transcript (so no token count: "—").
- *  Screenshot only. */
-export async function runNamesTree(c: ReplayCtx, start: (repoPath: string, name: string, gating?: string) => Promise<string>, stamp: string): Promise<void> {
-  const { missions } = c
-  // Earlier missions in this space are still live, and this one has 9 agents: lift both caps for this step (as runWideTree does), restored after.
-  const limits = { max: missions.maxAgentsPerMission, live: missions.liveLimitFor }
-  missions.maxAgentsPerMission = 20
-  missions.liveLimitFor = () => 50
-  try {
-    await namesTreeSteps(c, start, stamp)
-  } finally {
-    missions.maxAgentsPerMission = limits.max
-    missions.liveLimitFor = limits.live
-  }
-}
-
-async function namesTreeSteps(c: ReplayCtx, start: (repoPath: string, name: string, gating?: string) => Promise<string>, stamp: string): Promise<void> {
-  const { js, shot, log, sleep, missions } = c
-  const name = `smoke-r-names-${stamp}`
-  const m = await start(c.sandbox, name, 'none')
-  const id = (a: string): string => `${m}:${a}`
-  const withTranscript = (a: string, e: Record<string, unknown>): void => void missions.hookEvent(id(a), { transcript_path: c.transcriptFixture, ...e } as never)
-  // refactor-... shares no prefix with its siblings (middle ellipsis); ui-fix and api-fix would both shorten to "fix" (full names).
-  const leads = ['improve-tree-labels', 'improve-tree-edges', 'perf-security-audit', 'perf-security-fixes', 'refactor-mission-tree-layout']
-  withTranscript('coordinator', { hook_event_name: 'SessionStart' })
-  for (const lead of leads) await missions.spawnAgent(id('coordinator'), lead, `Lead ${lead}.`)
-  await missions.spawnAgent(id('improve-tree-labels'), 'label-fix', 'Fix the tree labels.')
-  await missions.spawnAgent(id('improve-tree-edges'), 'ui-fix', 'Fix the UI edges.')
-  await missions.spawnAgent(id('improve-tree-edges'), 'api-fix', 'Fix the API edges.')
-  for (const a of [...leads.slice(0, 3), 'label-fix', 'ui-fix', 'api-fix']) withTranscript(a, { hook_event_name: 'SessionStart' })
-  withTranscript('improve-tree-labels', { hook_event_name: 'UserPromptSubmit', prompt: 'work on the labels' })
-  withTranscript('label-fix', { hook_event_name: 'UserPromptSubmit', prompt: 'fix the labels' })
-  withTranscript('improve-tree-edges', { hook_event_name: 'UserPromptSubmit', prompt: 'work on the edges' })
-  withTranscript('perf-security-audit', { hook_event_name: 'Stop' })
-  withTranscript('refactor-mission-tree-layout', { hook_event_name: 'Stop' })
-  // No transcript for this lead: its tokens stay 0.
-  missions.hookEvent(id('perf-security-fixes'), { hook_event_name: 'UserPromptSubmit', prompt: 'harden the endpoints' } as never)
-  // The coordinator has finished its turn and is waiting on its leads.
-  withTranscript('coordinator', { hook_event_name: 'Stop' })
-  await missions.refreshTokens()
-  await sleep(600)
-  await js(`(() => { const b = document.querySelector('[data-testid=mission][data-mission=${JSON.stringify(name)}] button'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click() })()`)
-  await sleep(1500)
-  const labels = await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node]')].map((n) => n.getAttribute('aria-label'))`)
-  log(`names tree nodes: ${JSON.stringify(labels)}`)
-  await shot('tree-names-waiting-on-leads')
-  // The default fit shows full cards (at or above SemanticZoom 0.6) with the coordinator's status.
-  const fitView = await js<{ zoom: number; coord: string }>(`(() => ({ zoom: +(/scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? '')?.[1] ?? -1), coord: document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.textContent ?? '' }))()`)
-  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && /waiting on leads/i.test(fitView.coord), JSON.stringify(fitView))
-  // Zoomed in, the card labels (middle-shortened) are readable, but the tree is wider than the pane:
-  // log them, then fit again so the last state shows every node.
-  for (let i = 0; i < 3; i++) { await js(`document.querySelector('[aria-label="Zoom in"]')?.click()`); await sleep(250) }
-  await sleep(400)
-  log(`names tree labels zoomed: ${JSON.stringify(await js<string[]>(`[...document.querySelectorAll('[data-testid=tree-node] span[title]')].map((n) => n.textContent)`))}`)
-  await js(`document.querySelector('[aria-label="Fit to view"]')?.click()`)
-  await sleep(600)
-}

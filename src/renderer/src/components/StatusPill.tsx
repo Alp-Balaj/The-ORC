@@ -15,7 +15,7 @@ const short: Record<HumanStatus['state'], string> = {
   stopped: 'Stopped'
 }
 
-/** One compact status pill: the owner's view of a lead or mission. `short` drops the reason (for dense rows). */
+/** One compact status pill: the owner's view of an agent or mission. `short` drops the reason (for dense rows). */
 export function StatusPill({ status, short: compact = false, tree = false, className }: { status: HumanStatus; short?: boolean; tree?: boolean; className?: string }): React.JSX.Element {
   return (
     <span

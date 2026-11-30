@@ -122,7 +122,6 @@ function mainToolSettingsFile(): string {
 missions.gateCommandFor = (repo) => spaces.gateCommand(repo)
 missions.autoIntegrateFor = (repo) => spaces.autoIntegrate(repo)
 missions.briefPreambleFor = (repo) => spaces.briefPreamble(repo)
-missions.idleStopMinutesFor = (repo) => spaces.idleStopMinutes(repo)
 missions.liveLimitFor = (repo) => spaces.maxLive(repo)
 missions.recordsDirFor = (repo) => spaces.recordsPath(repo)
 missions.spaceModelsFor = (repo) => spaces.models(repo)
@@ -254,9 +253,10 @@ function missionsText(repoPath: string): string {
     out.push(`integration: ${integration}${m.integrateError ? `; last integration failed: ${m.integrateError.message}` : ''}`)
     out.push(`gate: ${m.gate ? (m.gate.running ? 'running' : m.gate.ok ? 'passed' : `failed (${m.gate.command})`) : 'not run'} | verifier: ${m.verifier?.status ?? 'not run'}`)
     if (m.split?.status === 'pending') out.push('plan: the split waits for the owner to approve it')
+    if (m.review?.status === 'pending') out.push('review: the mission diff waits for the owner to approve it')
     for (const a of m.agents.filter((x) => !x.dismissed)) {
       const q = a.question ? ` | question: ${a.question}` : ''
-      out.push(`- ${a.sessionName} | ${a.role} | ${a.status}: ${a.activity} | branch ${a.branch ?? '-'} | merge ${a.merge ?? '-'}${q}`)
+      out.push(`- ${a.sessionName} | ${a.role} | ${a.status}: ${a.activity} | branch ${a.branch ?? '-'}${q}`)
     }
     out.push('')
   }
@@ -269,10 +269,8 @@ let hooksLogFailed = false
 const control = new ControlServer({
   agentForToken: (t) => missions.agentForToken(t) ?? mainAgentForToken(t),
   roleOf: (c) => (mainByTerminal(c) ? 'main' : (missions.callerInfo(c)?.role ?? null)),
-  spawnAgent: (c, n, t) => missions.spawnAgent(c, n, t),
   reportDone: (c, s, x) => missions.reportDone(c, s, x),
   askHuman: (c, q, o) => missions.askHuman(c, q, o),
-  stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c, corr) => missions.integrateMission(c, corr),
   setReady: (c, r, why) => missions.setReady(c, r, why),
@@ -556,7 +554,7 @@ async function runApp(id: string): Promise<void> {
   if (m.mergedToMain) throw new Error("this mission was merged to main and its worktree removed. Run the app from your own checkout.")
   const command = spaces.runCommand(m.repoPath)
   if (!command) throw new Error(`no run command for ${m.repoPath.split(/[\/]/).pop()}: set one in the space settings (the gear next to the space)`)
-  const cwd = await missions.ensureIntegration(id)
+  const cwd = await missions.missionWorktree(id)
   await appRunner.run(m.id, m.name, cwd, command)
   pendingAppRestore = null
 }
@@ -568,18 +566,15 @@ ipcMain.handle('spaces:update', (_e, root: string, patch: SpacePatch) => {
   send('spaces:changed', spaces.list())
 })
 ipcMain.handle('missions:decide-split', (_e, id: string, approve: boolean, note: string | null) => missions.decideSplit(id, approve, note))
-ipcMain.handle('missions:approve-worker', (_e, id: string, agent: string) => missions.approveWorker(id, agent))
-ipcMain.handle('missions:stop-worker', (_e, id: string, agent: string) => missions.stopWorker(id, agent))
+ipcMain.handle('missions:approve-review', (_e, id: string) => missions.approveReview(id))
 ipcMain.handle('missions:dismiss-agent', (_e, id: string, agent: string) => missions.dismissAgent(id, agent))
-ipcMain.handle('missions:send-back', (_e, id: string, agent: string, note: string) => missions.sendBack(id, agent, note))
-ipcMain.handle('missions:worker-diff', (_e, id: string, agent: string) => missions.workerDiff(id, agent))
 ipcMain.handle('missions:diff', (_e, id: string) => missions.missionDiff(id))
 ipcMain.handle('missions:run-gate', (_e, id: string) => {
   const m = missions.views().find((x) => x.id === id)
   return m ? missions.runGate(id, spaces.gateCommand(m.repoPath)) : undefined
 })
-ipcMain.handle('missions:request-changes', (_e, id: string, agent: string, note: string) => missions.requestChanges(id, agent, note))
-ipcMain.handle('missions:send-verifier-findings', (_e, id: string, agent: string | null) => missions.sendVerifierFindings(id, agent))
+ipcMain.handle('missions:request-changes', (_e, id: string, note: string) => missions.requestChanges(id, note))
+ipcMain.handle('missions:send-verifier-findings', (_e, id: string) => missions.sendVerifierFindings(id))
 ipcMain.handle('missions:answer-question', (_e, id: string, agent: string, answer: string) => missions.answerQuestion(id, agent, answer))
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
 ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))

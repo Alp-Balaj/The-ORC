@@ -12,7 +12,7 @@ supersedes: "[[2026-11-18 - Plan - Orca Mission Control]]"
 
 > Copied from the Obsidian vault note `7 - Dev Folder/1. Projects/Orca/2026-11-18 - Plan v2 - Spaces and Missions.md` before any build work started. `[[…]]` links point to notes in that vault.
 
-**What this is.** A desktop app where you **talk to a real Claude Code session**, exactly like a normal terminal session. That session is a mission's **coordinator**: it spawns worker agents, each one a real Claude Code session in its own git worktree.
+**What this is.** A desktop app where you **talk to a real Claude Code session**, exactly like a normal terminal session. That session is a mission's **coordinator**: it splits the work among its own Claude Code **subagents**, which write the code in one shared git worktree for the mission. (Until 2026-11-30 the coordinator spawned team leads and workers, each a session in its own worktree; see § Hierarchy.)
 - A tree on the right branches every time an agent is spawned. Clicking a branch shows that agent's terminal, and you can type into it.
 - Status cards on the left show what every agent is doing.
 - Work is organised into **Spaces** (one per repository) and **Missions** (one coordinator each). There can be several missions in the same repo, for example "UI revamp" next to "Social feed", and several spaces open at once.
@@ -43,7 +43,7 @@ Each item is tagged with where it comes from:
 
 **Settled on 2026-11-18 (owner):**
 - The left panel shows **status cards** per agent.
-- The owner **types into worker terminals** too, not only the coordinator's.
+- The owner **types into worker terminals** too, not only the coordinator's. *(Superseded 2026-11-30: subagents have no terminals. Coordinators and merge agents do.)*
 - Claude Code's own session messaging is the mailbox.
 
 ---
@@ -53,10 +53,10 @@ Each item is tagged with where it comes from:
 ```
 ┌─ Spaces ─────────┬──────────── Terminal ─────────────┬─ Mission tree ───┐
 │ ▾ RecipeApp      │                                   │  ● Coordinator   │
-│   ▸ UI revamp    │  > build the social feed: posts,  │  ├─● navbar      │
-│   ▾ Social feed  │    likes, follows                 │  ├─● post-api    │
-│     ┌──────────┐ │  ● Splitting into 3 workers…      │  │ └─○ tests     │
-│     │post-api  │ │                                   │  └─◐ follows     │
+│   ▸ UI revamp    │  > build the social feed: posts,  │  subagents have  │
+│   ▾ Social feed  │    likes, follows                 │  no tree nodes   │
+│     ┌──────────┐ │  ● Splitting into 3 subagents…    │                  │
+│     │post-api  │ │                                   │                  │
 │     │editing   │ │  (click a tree node → this pane   │                  │
 │     │routes.cs │ │   shows that agent's terminal,    │  ● working       │
 │     │42k tok   │ │   and you can type into it)       │  ◐ needs you     │
@@ -69,7 +69,7 @@ Each item is tagged with where it comes from:
   - Each card shows the agent's name, its state, its current activity (taken from its last tool call), its token use, its branch and the instruction it was given most recently.
 - **Middle: the terminal** of whichever agent is selected. By default that's the mission's coordinator.
 - **Right: the mission tree** [new].
-  - A node appears whenever any agent spawns a worker, so workers can have sub-workers.
+  - One node per session in the mission: the coordinator, and a merge agent while one runs. Subagents have no node.
   - Node colour shows state. Message lines between nodes can be switched on.
 - **Header:** the Space and Mission names, plus **Pause mission**, **Stop mission**, **Merge to main** and the gating mode.
 
@@ -80,18 +80,14 @@ Each item is tagged with where it comes from:
 ### 1. Real terminals [stably]
 - The app starts each agent with `claude` inside a pseudo-terminal (`node-pty`) and draws it with **xterm.js**.
 - Every agent's terminal stays alive in the background. Selecting a tree node only changes which one is shown.
-- You type into any of them normally. **Permission prompts work as usual**: a worker waiting on one turns its node ◐ "needs you", and you click in to answer.
+- You type into any of them normally. **Permission prompts work as usual**: a session (the coordinator or a merge agent) waiting on one turns its node ◐ "needs you", and you click in to answer.
 
-### 2. Spawning: the app's `spawn_agent` tool [new]
-The app's main process hosts an **HTTP MCP endpoint on `127.0.0.1`** and gives every session its tools: `spawn_agent(name, task)`, `report_done(summary)` and `ask_human(question)`. Each session is started with its own `--mcp-config` carrying a **per-agent bearer token** (`claude mcp` supports HTTP transport with headers, checked on 2.1.327). The token tells the app *which agent* is calling, and that is how the tree knows a new node's parent. *(Corrected 2026-11-18: an earlier draft said stdio. A stdio server is started by `claude`, not by the app, so it has no route back to the app.)*
+### 2. Tools: the app's MCP endpoint [new]
+The app's main process hosts an **HTTP MCP endpoint on `127.0.0.1`** and gives every session its tools: coordinators get `integrate_mission`, `propose_split` and `ask_human`; the merge agent gets `report_done`. (`spawn_agent` and `stop_agent` were removed on 2026-11-30 with the team-lead layer.) Each session is started with its own `--mcp-config` carrying a **per-agent bearer token** (`claude mcp` supports HTTP transport with headers, checked on 2.1.327). The token tells the app *which agent* is calling, and that is how the tree knows a new node's parent. *(Corrected 2026-11-18: an earlier draft said stdio. A stdio server is started by `claude`, not by the app, so it has no route back to the app.)*
 
-`spawn_agent` does four things:
-1. creates a worktree on `mission/<mission>/<name>`;
-2. starts `claude -n <mission>/<name>` in an app-owned terminal, with the task as its first prompt;
-3. adds a node to the tree under the agent that called it;
-4. returns the new agent's session name.
+Subagents are not spawned through the app. The coordinator starts them with Claude Code's built-in Agent tool, in the mission worktree; they are not sessions, so they get no terminal and no node.
 
-**Why the app has to do the spawning:** if an agent started workers itself with `claude --bg`, the app would not own those terminals and could not show them to you. The coordinator learns to use `spawn_agent` from a mission prompt added with `--append-system-prompt`.
+*Historical (2026-11-18 design):* `spawn_agent` created a worktree and a terminal per agent and added a tree node. The app did the spawning so it would own the terminals and could show them to you.
 
 ### 3. Messaging: built into Claude Code [CC], verified 2026-11-18
 Agents talk with Claude Code's own `SendMessage` / `ListAgents`, addressing each other by session name. The app does not carry messages; it only **watches** them (see 4) for the feed. Results of a live probe on this machine (Claude Code 2.1.326–2.1.327):
@@ -113,20 +109,21 @@ Agents talk with Claude Code's own `SendMessage` / `ListAgents`, addressing each
 - The cards show tokens, and the mission header sums them.
 - Every session in every mission shares **one subscription window**, which is the main practical limit. The app needs a **per-space cap on live agents** and **Pause mission**.
 
-### 6. When you type into a worker [new]
+### 6. When you type into a coordinator [new]
 - Your typing and the coordinator's messages land in the same session, so the card shows **who gave the last instruction** ("you, 2 min ago" or "coordinator, 30 s ago").
-- Typing into a worker also tells the coordinator, through the app (*"the human is steering post-api directly"*), so it doesn't overwrite you.
+- Subagents have no terminal and can't be typed into. Steering one means steering its coordinator.
 
 ### 7. Git: agents never commit [Orca]
 - Each session's `--settings` carries `permissions.deny` for git write commands (deny rules work without `--safe-mode`), plus your global `deniedTools`.
-- When a worker calls `report_done`, **the app commits** its worktree with a structured message.
-- The app merges into **`integration/<mission>`** in dependency order, then runs the repo's build/test gate on the merged result.
+- When the coordinator calls `integrate_mission`, **the app commits** the mission worktree (branch `mission/<mission>`, at `.orc/worktrees/<mission>/_mission`) with a structured message, and starts the Verifier on the mission diff (§8).
+- The coordinator calls `integrate_mission` again to finish. A checkpointed mission stops for your review of the mission diff first (see Gating). Then the app merges `mission/<mission>` into the **ORC branch** and runs the repo's build/test gate on the merged result.
+- Missions made before this change keep `integration/<mission>` and `_integration` (see § Hierarchy).
 - **Where the gate command lives:** per space, as `gateCommand` in `<userData>/spaces.json`; nothing is written into the repo. See [ADR 0002](adr/0002-gate-command-per-space-setting.md).
-- A conflict sends a ◐ question to the coordinator, or to you.
+- A conflict goes to a short-lived merge agent (role `merger`, on the coordinator's model).
 - **`main` changes only when you press Merge to main.** That screen shows the **combined diff** of the mission, the gate results and the Verifier report.
 
 ### 8. A Verifier before merge [Orca, the idea that survives]
-- Once every team in a mission is finished and merged, the app runs **one one-shot Verifier** on its own (ADR 0001). It runs again if more work merges later, and you can also run it by hand. It's a scoped `claude -p` run (Orca's role and prompt idea) that checks the combined diff against the coordinator's split and the original brief.
+- Each time the coordinator calls `integrate_mission`, the app runs **one one-shot Verifier** on the mission diff (ADR 0001). Its verdict reaches the coordinator as a `[The ORC]` message. You can also run it by hand. Queued missions that are not checkpointed auto-integrate after a PASS or CONCERNS verdict. It's a scoped `claude -p` run (Orca's role and prompt idea) that checks the combined diff against the coordinator's split and the original brief.
 - This is the one place Orca's reproducibility discipline still applies: a pinned prompt, a recorded hash, a written report.
 
 ### Mission records (D4, decided 2026-11-22)
@@ -140,7 +137,7 @@ The owner said yes to mission records and dropped the dependency on Obsidian. Re
 - **Writing (the app, at milestones, append-only):** one note per mission. It records:
   - the brief;
   - the approved split;
-  - each worker's `report_done` summary;
+  - the coordinator's report and its Verifier and merge results;
   - the Verifier report;
   - the final merge (commit SHA);
   - every session id, so a mission can be reopened with `--resume`.
@@ -156,21 +153,25 @@ The owner said yes to mission records and dropped the dependency on Obsidian. Re
   - only the app writes;
   - append only.
 
-### Hierarchy: coordinator → team leads → subagents (owner, 2026-11-20)
-For speed, the coordinator spawns **team leads** (one per independent area) with `spawn_agent`. Each lead is a full session in its own worktree, as workers were, but it **manages only**: it splits its area among Claude Code **subagents** (the built-in Agent tool) that write the code in the lead's worktree, in parallel and in the foreground. The lead calls `report_done` once they have all returned; The ORC commits and merges its worktree as before. Subagents are not sessions: no terminal, no tree node, you can't type into them. Workers don't write or run tests unless the task asks (`SpeedRules` in `claude-launch.ts`).
+### Hierarchy: human → Main session → coordinators → subagents (owner, 2026-11-30)
+The team-lead layer is gone. The chain is you → the Main session (one per repo) → one **coordinator** per mission → the coordinator's own Claude Code **subagents** (the built-in Agent tool). The coordinator splits the implementation among its subagents with **disjoint files**. They write the code in one shared **mission worktree**: branch `mission/<mission>`, at `.orc/worktrees/<mission>/_mission`. They run in the foreground with no isolation. Subagents are not sessions: no terminal, no tree node, you can't type into them. The coordinator runs the free checks itself, then calls `integrate_mission` (§7). It reports to Main with `SendMessage`. Workers don't write or run tests unless the task asks (`SpeedRules` in `claude-launch.ts`).
+
+**Compatibility.** A mission saved before this change keeps `integration/<mission>` and `_integration` as its branch and worktree. Its old coordinator resumes with its saved cwd, the repo root. Saved agents with role `worker` or `lead` are dropped on load. A saved `waiting` status becomes `idle`. The `lead` model key and `idleStopMinutes` are ignored.
+
+*Earlier design (2026-11-20, superseded):* coordinator → team leads → subagents, with each lead in its own worktree and `report_done` per lead.
 
 ### Gating (D3, confirmed 2026-11-18)
 | Mode | What it means with live sessions |
 |---|---|
-| **Checkpointed** | Every worker's `report_done` stops for **your review of that worker's diff** before it merges into the integration branch |
-| **Plan check** | The coordinator presents its split by calling `propose_split`, and you approve it in the UI. After that, finished workers merge into the integration branch on their own |
-| **No check** (default since 2026-11-20, owner) | Workers merge into the integration branch on their own, with no split approval |
+| **Checkpointed** | When the coordinator calls `integrate_mission`, the **mission diff** stops for your review (`mission.review` pending: approve, or request changes) before it merges into the ORC branch. The Integrate button skips this review |
+| **Plan check** | The coordinator proposes its split of the work among its subagents by calling `propose_split`, and you approve it in the UI. This is enforced by the prompt only. After that, the coordinator integrates on its own |
+| **No check** (default since 2026-11-20, owner) | The coordinator integrates on its own, with no split approval |
 
 In every mode, **Merge to main is your click**.
 
 **`propose_split` must not hold the coordinator until you click.** MCP calls can time out; check Claude Code's limit rather than assuming one. The tool returns "pending" straight away, and your approval reaches the coordinator later as a message.
 
-**Accepted in [ADR 0001](adr/0001-unattended-merges-into-integration.md) (2026-11-22).** Work merges into the integration branch without a human; Merge to main is the one human checkpoint, and the Verifier runs on its own before it. [[BF-10 - Prompt injection paths into the judges]] matters for the Verifier in §8.
+**Accepted in [ADR 0001](adr/0001-unattended-merges-into-integration.md) (2026-11-22).** Work merges into the ORC branch without a human; Merge to main is the one human checkpoint, and the Verifier runs on its own before it. [[BF-10 - Prompt injection paths into the judges]] matters for the Verifier in §8.
 
 ---
 
@@ -178,7 +179,7 @@ In every mode, **Merge to main is your click**.
 
 - **A new repo.** TypeScript throughout: **Electron + React + Vite**, with **node-pty + xterm.js** for the terminals, **shadcn/ui + Tailwind** for the look, **React Flow** for the tree, and **Motion** for animation. Electron is the safe choice on Linux/Wayland; stablyai proves it works there.
 - **What survives from Orca's .NET code:** very little *code*. The **ideas** survive: agents never commit, integration branches, the gating modes, the Verifier role and its prompt, mission records, and the denied-tools list.
-- **The pinned-contract and `--safe-mode` guarantees no longer cover the sessions.** Workers are normal Claude Code: your CLAUDE.md, plugins and MCP servers load into every worker. That's the point (it's "the Claude Code I use"), but it does change what's guaranteed.
+- **The pinned-contract and `--safe-mode` guarantees no longer cover the sessions.** Sessions and subagents are normal Claude Code: your CLAUDE.md, plugins and MCP servers load into every session. That's the point (it's "the Claude Code I use"), but it does change what's guaranteed.
 - If D1 ends up as "fork stablyai", most of this stack comes ready-made, and the work becomes adding spaces/missions, the tree, gating and the Verifier.
 
 ---
@@ -192,7 +193,7 @@ In every mode, **Merge to main is your click**.
   - it finds orphaned `claude` processes and terminals;
   - it reattaches each tree node to its session with `claude --resume <session-id>`, since every node stores its session id;
   - it keeps dirty worktrees and lists them.
-- **Permissions aren't passed between sessions** [CC]. A worker can't get around a denied command by asking another session to run it. Keep it that way.
+- **Permissions aren't passed between sessions** [CC]. A subagent or session can't get around a denied command by asking another session to run it. Keep it that way.
 
 ---
 
@@ -236,7 +237,7 @@ In every mode, **Merge to main is your click**.
 
 - An editor, file explorer or previews (review is read-only; "Open in my editor" hands off to yours).
   **Run app** (added 2026-11-20) is not a preview: it runs the space's run command (e.g. `pnpm dev`)
-  from one mission's integration worktree in a terminal, one mission at a time, and you open the
+  from one mission's worktree (`_mission`; `_integration` for older missions) in a terminal, one mission at a time, and you open the
   app in your own browser or window.
 - A browser pane, design mode, computer use.
 - Mobile app, plugins, dictation.

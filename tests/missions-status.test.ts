@@ -8,7 +8,7 @@ import type { TerminalHost } from '../src/main/terminals.ts'
 const started: string[] = []
 const fakeHost = { start: (s: { id: string }) => started.push(s.id), killAll: () => {}, pid: () => null, isRunning: () => true, write: () => {} } as unknown as TerminalHost
 const m = new Missions(fakeHost, () => {})
-const id = await m.startMission({ repoPath: join(homedir(), 'Documents/Projects/orc-sandbox'), name: 'status test', permissionMode: 'acceptEdits' })
+const id = await m.startMission({ repoPath: join(homedir(), 'Documents/Projects/orc-sandbox'), name: `smoke-status-${Date.now()}`, permissionMode: 'acceptEdits' })
 const t = `${id}:coordinator`
 const a = () => m.views()[0].agents[0]
 const sid = a().sessionId
@@ -22,7 +22,7 @@ const hook = (e: Record<string, unknown>) => m.hookEvent(t, e as never)
 
 expect('launched', 'starting')
 {
-  const id2 = await m.startMission({ repoPath: join(homedir(), 'Documents/Projects/orc-sandbox'), name: 'start fail', permissionMode: 'acceptEdits' })
+  const id2 = await m.startMission({ repoPath: join(homedir(), 'Documents/Projects/orc-sandbox'), name: `smoke-start-fail-${Date.now()}`, permissionMode: 'acceptEdits' })
   m.terminalExited(`${id2}:coordinator`, 127)
   const c2 = m.views().find((x) => x.id === id2)!.agents[0]
   const okFail = c2.status === 'exited' && /before starting \(code 127\)/.test(c2.activity)
@@ -47,13 +47,13 @@ m.askHuman(t, 'which colour?'); expect('ask_human', 'needs-you')
 hook({ hook_event_name: 'Stop' }); expect('question survives Stop', 'needs-you')
 m.reconcile(new Map([[sid, 'idle']])); m.reconcile(new Map([[sid, 'idle']])); expect('question survives idle polls', 'needs-you')
 hook({ hook_event_name: 'UserPromptSubmit', prompt: 'blue' }); expect('answer', 'working')
-m.reportDone(t, 'did it'); expect('report_done', 'done')
-hook({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage' }); expect('done stays done during SendMessage', 'done')
-hook({ hook_event_name: 'Stop' }); expect('done stays done after Stop', 'done')
-hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }); expect('idle notification leaves done alone', 'done')
-hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }); expect('a done agent at a permission prompt needs you', 'needs-you')
+const refused = m.reportDone(t, 'did it')
+if (!/only for merge agents/.test(refused)) { failed++; console.log('FAIL report_done refused for the coordinator:', refused) } else console.log('ok   report_done is refused for the coordinator')
+hook({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage' }); expect('SendMessage keeps working', 'working')
+hook({ hook_event_name: 'Stop' }); expect('Stop: turn finished', 'idle')
+hook({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' }); expect('idle notification keeps idle', 'idle')
+hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }); expect('a permission prompt needs you', 'needs-you')
 hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }); expect('approved', 'working')
-hook({ hook_event_name: 'Stop' }); expect('a reported agent goes back to done, not idle', 'done')
-hook({ hook_event_name: 'SessionEnd' }); expect('a done agent stays done when its session ends', 'done')
+hook({ hook_event_name: 'Stop' }); expect('turn finished again', 'idle')
 console.log(failed ? `FAIL ${failed}` : 'PASS')
 process.exit(failed ? 1 : 0)
