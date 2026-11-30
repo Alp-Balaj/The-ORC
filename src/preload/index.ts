@@ -4,7 +4,7 @@ import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-t
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
 
-export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
+export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
 
 function listen<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const fn = (_e: unknown, ...args: unknown[]): void => cb(...(args as A))
@@ -53,16 +53,16 @@ const api = {
   resumeMission: (id: string): Promise<void> => ipcRenderer.invoke('missions:resume', id),
   updateSpace: (root: string, patch: SpacePatch): Promise<void> => ipcRenderer.invoke('spaces:update', root, patch),
   decideSplit: (id: string, approve: boolean, note: string | null): Promise<void> => ipcRenderer.invoke('missions:decide-split', id, approve, note),
-  approveWorker: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:approve-worker', id, agent),
-  stopWorker: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:stop-worker', id, agent),
+  /** Checkpointed: approves the mission's diff review; integrate_mission then merges it into the ORC branch. */
+  approveReview: (id: string): Promise<void> => ipcRenderer.invoke('missions:approve-review', id),
   dismissAgent: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:dismiss-agent', id, agent),
-  sendBack: (id: string, agent: string, note: string): Promise<void> => ipcRenderer.invoke('missions:send-back', id, agent, note),
-  workerDiff: (id: string, agent: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:worker-diff', id, agent),
   missionDiff: (id: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:diff', id),
   integrationDiff: (id: string, n: number): Promise<DiffView | null> => ipcRenderer.invoke('missions:integration-diff', id, n),
   runGate: (id: string): Promise<void> => ipcRenderer.invoke('missions:run-gate', id),
-  requestChanges: (id: string, agent: string, note: string): Promise<void> => ipcRenderer.invoke('missions:request-changes', id, agent, note),
-  sendVerifierFindings: (id: string, agent: string | null): Promise<void> => ipcRenderer.invoke('missions:send-verifier-findings', id, agent),
+  /** Checkpointed: sends the coordinator the human's note; it makes the changes and integrates again. */
+  requestChanges: (id: string, note: string): Promise<void> => ipcRenderer.invoke('missions:request-changes', id, note),
+  /** Sends the Verifier's findings to the mission's coordinator. */
+  sendVerifierFindings: (id: string): Promise<void> => ipcRenderer.invoke('missions:send-verifier-findings', id),
   answerQuestion: (id: string, agent: string, answer: string): Promise<void> => ipcRenderer.invoke('missions:answer-question', id, agent, answer),
   runVerifier: (id: string): Promise<void> => ipcRenderer.invoke('missions:run-verifier', id),
   /** Integrates a mission into its repo's ORC branch. */

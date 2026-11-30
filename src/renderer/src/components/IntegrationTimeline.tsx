@@ -61,12 +61,6 @@ function Details({ mission, e, latest }: { mission: MissionView; e: IntegrationE
         <Chip tone={e.verifier ? verdictTone(verdict, e.verifier.status) : null} label={e.verifier ? `Verifier: ${verdict}` : 'Verifier not run'} />
         <Chip tone={e.inMain ? 'ok' : 'warn'} label={e.inMain ? 'In main' : 'Not in main yet'} />
       </div>
-      <div className="text-xs">
-        <div className="mb-1 text-muted-foreground">Merged leads</div>
-        {e.leads.length ? (
-          <ul className="space-y-0.5">{e.leads.map((l, i) => <li key={l}>{l}{e.branches[i] && <span className="text-muted-foreground"> · {e.branches[i]}</span>}</li>)}</ul>
-        ) : <span className="text-muted-foreground">None recorded.</span>}
-      </div>
       <div className="text-xs" data-testid="integration-diff-summary">
         <div className="mb-1 flex items-center gap-2 text-muted-foreground">
           Diff summary{e.n > 1 ? ` vs integration ${e.n - 1}` : ''}

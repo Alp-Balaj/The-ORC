@@ -10,7 +10,7 @@ type Result = { ok: boolean; message: string; files?: string[] }
 
 /** Ready to integrate: gate passed, Verifier done, and not yet on the ORC branch at its current commit. */
 export function readyToIntegrate(m: MissionView): boolean {
-  if (m.mergedToMain || m.merged.length === 0 || m.integrating) return false
+  if (m.mergedToMain || !m.integrationCommit || m.integrating) return false
   if (m.integrated && m.integrated.integrationCommit === m.integrationCommit) return false
   return !!m.gate && m.gate.ok && !m.gate.running && m.verifier?.status === 'done'
 }

@@ -26,20 +26,20 @@ runner = new AppRunner(host, (r) => seen.push(r))
 runner.killTree = (pid) => events.push(`killTree ${pid}`)
 runner.shell = () => 'bash'
 
-await runner.run('m1', 'ui-fixes', '/r/.orc/worktrees/ui-fixes/_integration', 'pnpm dev')
-ok('runs the command in the mission\'s integration worktree', events.join() === `start ${appTerminalId('m1')} /r/.orc/worktrees/ui-fixes/_integration -lc pnpm dev`, events.join())
+await runner.run('m1', 'ui-fixes', '/r/.orc/worktrees/ui-fixes/_mission', 'pnpm dev')
+ok('runs the command in the mission\'s worktree', events.join() === `start ${appTerminalId('m1')} /r/.orc/worktrees/ui-fixes/_mission -lc pnpm dev`, events.join())
 ok('reports it running', runner.view()?.missionId === 'm1' && runner.view()?.status === 'running')
 
 events.length = 0
-await runner.run('m2', 'buttons', '/r/.orc/worktrees/buttons/_integration', 'pnpm dev')
-ok('switching ends the first app (its whole tree) before starting the second', events.join() === `killTree 4242,kill ${appTerminalId('m1')},start ${appTerminalId('m2')} /r/.orc/worktrees/buttons/_integration -lc pnpm dev`, events.join())
+await runner.run('m2', 'buttons', '/r/.orc/worktrees/buttons/_mission', 'pnpm dev')
+ok('switching ends the first app (its whole tree) before starting the second', events.join() === `killTree 4242,kill ${appTerminalId('m1')},start ${appTerminalId('m2')} /r/.orc/worktrees/buttons/_mission -lc pnpm dev`, events.join())
 ok('…and the first had exited by then', !running.has(appTerminalId('m1')))
 ok('only the second is current', runner.view()?.missionId === 'm2' && runner.view()?.status === 'running')
 ok('a late exit of the old app does not mark the new one exited', seen.at(-1)?.missionId === 'm2' && seen.at(-1)?.status === 'running')
 
 events.length = 0
-await runner.run('m2', 'buttons', '/r/.orc/worktrees/buttons/_integration', 'pnpm dev')
-ok('running the same mission again restarts it', events.join() === `killTree 4242,kill ${appTerminalId('m2')},start ${appTerminalId('m2')} /r/.orc/worktrees/buttons/_integration -lc pnpm dev`, events.join())
+await runner.run('m2', 'buttons', '/r/.orc/worktrees/buttons/_mission', 'pnpm dev')
+ok('running the same mission again restarts it', events.join() === `killTree 4242,kill ${appTerminalId('m2')},start ${appTerminalId('m2')} /r/.orc/worktrees/buttons/_mission -lc pnpm dev`, events.join())
 
 await runner.stopFor('m1')
 ok('stopFor another mission leaves the app alone', running.has(appTerminalId('m2')))

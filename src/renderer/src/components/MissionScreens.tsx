@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Bot, Check, CheckCircle2, CircleDashed, GitMerge, ListChecks, Upload, Loader2, Play, Send, ShieldCheck, Undo2, X, XCircle } from 'lucide-react'
-import type { AgentView, DiffView as Diff, MissionView, SpaceView } from '../../../shared/types'
+import type { DiffView as Diff, MissionView, SpaceView } from '../../../shared/types'
 import { cn } from '../lib/utils'
 import { emitShortcut } from '../lib/shortcuts'
 import { DiffView } from './DiffView'
@@ -24,7 +24,7 @@ export function SplitPanel({ mission }: { mission: MissionView }): React.JSX.Ele
       <div className="flex items-center gap-2 text-base font-semibold">
         <ListChecks className="size-4 shrink-0 text-needs" />
         The coordinator proposes a split
-        <span className="font-normal text-muted-foreground">· {s.workers.length} worker{s.workers.length === 1 ? '' : 's'}</span>
+        <span className="font-normal text-muted-foreground">· {s.workers.length} subagent{s.workers.length === 1 ? '' : 's'}</span>
       </div>
       {s.summary && <p className="mt-1 pl-6 text-sm leading-relaxed text-muted-foreground">{s.summary}</p>}
       <ul className="mt-2.5 grid gap-2 pl-6 sm:grid-cols-2 min-[1440px]:grid-cols-3">
@@ -89,69 +89,41 @@ function DiffStats({ diff }: { diff: Diff | null }): React.JSX.Element | null {
   )
 }
 
-/** The worker's report as Done / Left / Needs from you; falls back to the plain done summary. */
-function ReportBlocks({ a }: { a: AgentView }): React.JSX.Element | null {
-  if (!a.report) {
-    return a.doneSummary ? <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground" data-testid="report-fallback">{a.doneSummary}</p> : null
-  }
-  return (
-    <div className="grid max-w-3xl gap-1.5 text-sm leading-relaxed" data-testid="report-blocks">
-      <div className="flex gap-2"><span className="w-[7.5rem] shrink-0 font-medium text-foreground">Done</span><span className="min-w-0 break-words text-muted-foreground">{a.report.done}</span></div>
-      {a.report.left && <div className="flex gap-2"><span className="w-[7.5rem] shrink-0 font-medium text-foreground">Left</span><span className="min-w-0 break-words text-muted-foreground">{a.report.left}</span></div>}
-      {a.report.needsFromHuman && <div className="flex gap-2 text-needs"><span className="w-[7.5rem] shrink-0 font-medium">Needs from you</span><span className="min-w-0 break-words">{a.report.needsFromHuman}</span></div>}
-    </div>
-  )
-}
-
-/** Checkpointed: one worker's diff, approve or send back. */
-export function ReviewScreen({ mission, agent, onBack }: { mission: MissionView; agent: string; onBack: () => void }): React.JSX.Element {
-  const a = mission.agents.find((x) => x.name === agent)
-  const { diff, error: diffError, loading } = useDiff(() => window.orc.workerDiff(mission.id, agent), [mission.id, agent, a?.merge])
+/** Checkpointed: the human reviews the mission's diff. Approve integrates it into the ORC branch; Request changes sends the coordinator back to work. */
+export function ReviewScreen({ mission, onBack }: { mission: MissionView; onBack: () => void }): React.JSX.Element {
+  const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.review?.commit])
   const [note, setNote] = useState('')
-  const [changesNote, setChangesNote] = useState('')
+  const pending = mission.review?.status === 'pending'
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="review-screen">
       <div className="flex items-start gap-2 px-4 pt-3 pb-2.5">
         <Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft /> Terminal</Button>
         <div className="min-w-0 flex-1 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-lg font-semibold">Review {agent}</span>
-            {a?.branch && <Badge variant="outline">{a.branch}</Badge>}
+            <span className="text-lg font-semibold">Review {mission.name}</span>
+            <Badge variant="outline">{mission.branch}</Badge>
           </div>
           <div className="mt-1"><DiffStats diff={diff} /></div>
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-4 pb-3">
-        {a && <ReportBlocks a={a} />}
         <DiffArea diff={diff} error={diffError} loading={loading} empty="No diff to show." />
       </div>
-      {a?.merge === 'review' ? (
+      {pending ? (
         <div className="flex items-center gap-2 border-t border-border bg-background px-4 py-2.5">
-          {a.status === 'exited' ? (
-            <span className="text-sm text-muted-foreground">{agent} {a.exitKind === 'crashed' ? 'crashed' : 'was stopped'}, so it can't be sent back.</span>
-          ) : (
-            <>
-              <Input placeholder="What should change?" value={note} onChange={(e) => setNote(e.target.value)} className="max-w-md flex-1" />
-              <Button variant="outline" disabled={!note.trim()} onClick={() => void window.orc.sendBack(mission.id, agent, note).then(onBack)}><Undo2 /> Send back</Button>
-            </>
-          )}
-          <Button className="ml-auto" onClick={() => void window.orc.approveWorker(mission.id, agent).then(onBack)} data-testid="approve-worker"><GitMerge /> Approve and merge into integration</Button>
-        </div>
-      ) : a && a.status !== 'exited' ? (
-        <div className="flex items-center gap-2 border-t border-border bg-background px-4 py-2.5">
-          <span className="shrink-0 text-sm text-faint">State: {a.merge ?? 'not reported yet'}</span>
-          <Input placeholder="What should change?" value={changesNote} onChange={(e) => setChangesNote(e.target.value)} className="max-w-md flex-1" data-testid="changes-note" />
+          <Input placeholder="What should change?" value={note} onChange={(e) => setNote(e.target.value)} className="max-w-md flex-1" data-testid="changes-note" />
           <Button
             variant="outline"
-            disabled={!changesNote.trim()}
+            disabled={!note.trim()}
             data-testid="request-changes"
-            onClick={() => void window.orc.requestChanges(mission.id, agent, changesNote.trim()).then(() => { setChangesNote(''); onBack() })}
+            onClick={() => void window.orc.requestChanges(mission.id, note.trim()).then(() => { setNote(''); onBack() })}
           >
             <Undo2 /> Request changes
           </Button>
+          <Button className="ml-auto" onClick={() => void window.orc.approveReview(mission.id).then(onBack)} data-testid="approve-review"><GitMerge /> Approve</Button>
         </div>
       ) : (
-        <div className="border-t border-border bg-background px-4 py-2.5 text-sm text-faint">{a ? `State: ${a.merge ?? 'not reported yet'}` : `${agent} is no longer in this mission.`}</div>
+        <div className="border-t border-border bg-background px-4 py-2.5 text-sm text-faint">No review is pending for this mission.</div>
       )}
     </div>
   )
@@ -175,11 +147,11 @@ export const OrcBranch = 'orc-integration'
 /** Integrate: the mission's combined diff, the gate, the Verifier, and the button that merges it
  *  into the repo's ORC branch. Merge to main (OrcMergeScreen) later brings the ORC branch to main. */
 export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: MissionView; space: SpaceView | undefined; onBack: () => void; onRemoved?: () => void }): React.JSX.Element {
-  const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.integrated?.commit, mission.integrations.length, mission.merged.length])
+  const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.integrated?.commit, mission.integrations.length])
   const [gateCmd, setGateCmd] = useState(space?.gateCommand ?? '')
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  /** The verifier run (its `at`) whose findings were sent to the lead. */
+  /** The verifier run (its `at`) whose findings were sent to the coordinator. */
   const [findingsSentFor, setFindingsSentFor] = useState<number | null>(null)
   useEffect(() => setGateCmd(space?.gateCommand ?? ''), [space?.gateCommand])
 
@@ -193,11 +165,10 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
   const verdict = v ? (/VERDICT:\s*(\w+)/.exec(v.report)?.[1] ?? v.status) : null
   const verifierPass = !!v && /VERDICT:\s*PASS/.test(v.report)
   const verifierState = !v ? 'idle' : v.status === 'running' ? 'running' : verifierPass ? 'pass' : 'warn'
-  const unmerged = mission.agents.filter((a) => a.role === 'worker' && a.merge !== 'merged')
   const integrated = !!mission.integrated && mission.integrated.integrationCommit === mission.integrationCommit
   const newSince = !!mission.integrated && !integrated
-  const conflictState = mission.merged.length === 0 ? 'idle' : mission.integrateError && !integrated ? 'fail' : unmerged.length ? 'warn' : 'pass'
-  const conflictText = mission.merged.length === 0 ? 'nothing merged yet' : mission.integrateError && !integrated ? `with the ORC branch: ${mission.integrateError.files.join(', ') || 'see below'}` : unmerged.length ? `${unmerged.length} worker${unmerged.length === 1 ? '' : 's'} not merged` : 'none'
+  const conflictState = !mission.integrationCommit ? 'idle' : mission.integrateError && !integrated ? 'fail' : 'pass'
+  const conflictText = !mission.integrationCommit ? 'nothing committed yet' : mission.integrateError && !integrated ? `with the ORC branch: ${mission.integrateError.files.join(', ') || 'see below'}` : 'none'
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="merge-screen">
@@ -206,13 +177,13 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
         <div className="min-w-0 flex-1 pt-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-lg font-semibold">Integrate {mission.name} into the ORC branch</span>
-            <Badge variant="outline">integration/{mission.name}</Badge>
+            <Badge variant="outline">{mission.branch}</Badge>
             <AheadOfMainNote mission={mission} />
             <Button size="sm" variant="ghost" onClick={() => openIntegrations(mission.id)} data-testid="open-integrations"><GitMerge /> Integrations ({mission.integrations.length})</Button>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
             <DiffStats diff={diff} />
-            <span className="truncate text-sm text-muted-foreground" title={mission.merged.join(', ')}>{mission.merged.length} worker{mission.merged.length === 1 ? '' : 's'} merged: {mission.merged.join(', ') || 'none yet'}</span>
+            <span className="truncate text-sm text-muted-foreground">{mission.integrationCommit ? `Latest commit ${mission.integrationCommit.slice(0, 8)}` : 'Nothing committed yet'}</span>
           </div>
         </div>
       </div>
@@ -229,7 +200,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
             </div>
           </div>
         ) : (
-          <DiffArea diff={diff} error={diffError} loading={loading} empty="Nothing merged yet." />
+          <DiffArea diff={diff} error={diffError} loading={loading} empty="Nothing committed yet." />
         )}
 
         <aside className="flex w-[260px] shrink-0 flex-col gap-3 overflow-y-auto min-[1440px]:w-[310px]">
@@ -242,7 +213,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
             {!mission.mergedToMain && (
               <Button
                 className="mt-3 w-full"
-                disabled={busy || mission.integrating || mission.merged.length === 0 || integrated}
+                disabled={busy || mission.integrating || integrated}
                 onClick={async () => {
                   setBusy(true)
                   setResult(await window.orc.integrate(mission.id))
@@ -256,11 +227,8 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
             <p className="mt-2 text-xs leading-relaxed text-faint">
               Merges this mission into <span className="font-mono">{OrcBranch}</span>, where every mission's work collects. The mission keeps running. Merge to main (under the tree) then brings the ORC branch into {mission.mainBranch}.
             </p>
-            {unmerged.length > 0 && (
-              <p className="mt-1.5 text-xs leading-relaxed text-needs" data-testid="unmerged-warning">Not merged into the mission yet, so not integrated: {unmerged.map((a) => a.name).join(', ')}.</p>
-            )}
             {newSince && !result && (
-              <p className="mt-1.5 text-sm text-needs" data-testid="integrate-stale">Work merged since the last integration is not on the ORC branch yet.</p>
+              <p className="mt-1.5 text-sm text-needs" data-testid="integrate-stale">Work committed since the last integration is not on the ORC branch yet.</p>
             )}
             {(result || integrated || mission.integrateError) && (
               <p className={cn('mt-1.5 text-sm', (result ? !result.ok : !integrated && !!mission.integrateError) ? 'text-destructive' : 'text-working')} data-testid="merge-result">
@@ -284,7 +252,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
             <div className="mt-2.5 flex gap-1.5">
               <Input placeholder="e.g. pnpm test" title="Runs in the merged result" value={gateCmd} onChange={(e) => setGateCmd(e.target.value)} className="h-8 min-w-0 flex-1 text-ellipsis font-mono text-sm" data-testid="gate-command" />
               <Button size="sm" variant="outline" className="shrink-0" onClick={() => space && void window.orc.setGateCommand(space.root, gateCmd || null)} disabled={!space || gateCmd === (space?.gateCommand ?? '')}>Save</Button>
-              <Button size="sm" variant="outline" className="shrink-0" disabled={!space?.gateCommand || mission.merged.length === 0} onClick={() => void window.orc.runGate(mission.id)} data-testid="run-gate"><Play /> Run</Button>
+              <Button size="sm" variant="outline" className="shrink-0" disabled={!space?.gateCommand} onClick={() => void window.orc.runGate(mission.id)} data-testid="run-gate"><Play /> Run</Button>
             </div>
             {mission.gate ? (
               <pre tabIndex={0} className="mt-2 max-h-32 overflow-auto rounded-md border border-border bg-panel p-2 font-mono text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">{mission.gate.output || '(no output)'}</pre>
@@ -304,7 +272,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
                     {v.status === 'running' ? 'running…' : verdict}
                   </Badge>
                 )}
-                <Button size="sm" variant="outline" disabled={v?.status === 'running' || mission.merged.length === 0} onClick={() => void window.orc.runVerifier(mission.id)} data-testid="run-verifier">
+                <Button size="sm" variant="outline" disabled={v?.status === 'running'} onClick={() => void window.orc.runVerifier(mission.id)} data-testid="run-verifier">
                   <Play /> {v ? 'Run again' : 'Run'}
                 </Button>
               </div>
@@ -319,16 +287,16 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
                     size="sm"
                     variant="outline"
                     disabled={v.status === 'running' || !v.report.trim()}
-                    onClick={() => void window.orc.sendVerifierFindings(mission.id, null).then(() => setFindingsSentFor(v.at))}
+                    onClick={() => void window.orc.sendVerifierFindings(mission.id).then(() => setFindingsSentFor(v.at))}
                     data-testid="send-verifier-findings"
                   >
-                    <Send /> Send findings to lead
+                    <Send /> Send findings to coordinator
                   </Button>
                 </div>
                 <div className="mt-1.5 truncate font-mono text-2xs text-faint" title="sha256 of the pinned template / of the full prompt">template {v.templateHash.slice(0, 12)} · prompt {v.promptHash.slice(0, 12)}</div>
               </>
             ) : (
-              <div className="mt-2 text-sm leading-relaxed text-muted-foreground">A one-shot, read-only Claude run that checks the combined diff against the brief and the split. It runs on its own once every team is merged.</div>
+              <div className="mt-2 text-sm leading-relaxed text-muted-foreground">A one-shot, read-only Claude run that checks the combined diff against the brief and the split. It runs on its own once the mission is committed.</div>
             )}
           </section>
 
@@ -379,7 +347,7 @@ export function MergedScreen({ repo, branch, message, onDone }: { repo: string; 
 export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: string; missions: MissionView[]; onBack: () => void; onCleared?: (n: number, message: string) => void }): React.JSX.Element {
   const inRepo = missions.filter((m) => m.repoPath === repo && !m.mergedToMain)
   const ready = inRepo.filter((m) => m.integrated && m.integrated.integrationCommit === m.integrationCommit)
-  const pending = inRepo.filter((m) => m.merged.length > 0 && !ready.includes(m))
+  const pending = inRepo.filter((m) => !!m.integrationCommit && !ready.includes(m))
   const main = ready[0]?.mainBranch ?? inRepo[0]?.mainBranch ?? 'main'
   const { diff, error: diffError, loading } = useDiff(() => window.orc.orcDiff(repo), [repo, ready.map((m) => m.integrated!.commit).join()])
   const [result, setResult] = useState<{ ok: boolean; message: string; files?: string[] } | null>(null)

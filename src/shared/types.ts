@@ -1,16 +1,11 @@
-export type AgentRole = 'coordinator' | 'worker'
+/** coordinator: the mission's one session (runs its own Claude Code subagents in the mission
+ *  worktree). merger: the short-lived merge agent that resolves a conflict with the ORC branch. */
+export type AgentRole = 'coordinator' | 'merger'
 
-/** working: mid-turn · waiting: its own turn ended but background subagents/tasks still run (never
- *  counts as done) · idle: turn finished · needs-you: waiting on a permission prompt or a question ·
- *  done: reported done · exited: process ended. */
-export type AgentStatus = 'starting' | 'working' | 'waiting' | 'idle' | 'needs-you' | 'done' | 'exited'
-
-/** The status a lead settles in when its turn has ended: waiting while background subagents run,
- *  else done (reported, not in conflict) or idle. The one derivation main and views share. */
-export function settledStatus(a: { subagents: number; doneSummary: string | null; merge: string | null }): 'waiting' | 'done' | 'idle' {
-  if (a.subagents > 0) return 'waiting'
-  return a.doneSummary && a.merge !== 'conflict' ? 'done' : 'idle'
-}
+/** working: mid-turn (or background subagents still running) · idle: turn finished · needs-you:
+ *  waiting on a permission prompt or a question · done: a merge agent reported done · exited: process ended.
+ *  Old saved states may hold 'waiting'; it is mapped away on load and never produced. */
+export type AgentStatus = 'starting' | 'working' | 'idle' | 'needs-you' | 'done' | 'exited'
 
 export interface ReportView {
   done: string
@@ -25,7 +20,7 @@ export interface AgentView {
   parent: string | null
   task: string
   status: AgentStatus
-  /** In a turn right now (a 'done' lead can still be working after report_done). */
+  /** In a turn right now. */
   inTurn: boolean
   activity: string
   /** 'you' for the human, otherwise the sending session's name ('coordinator' in old saved state). */
@@ -41,8 +36,6 @@ export interface AgentView {
   doneSummary: string | null
   /** Structured report_done fields (done = what changed; the rest are optional). */
   report?: ReportView | null
-  /** Set by the stuck-lead detector: idle without reporting, or waiting on you, for too long. */
-  stuck?: { since: number; reason: string } | null
   /** Fresh tokens this session has used: input + cache writes + output, summed over its
    *  transcript's assistant messages. Cache reads are left out (they would count the same
    *  context again on every turn). */
@@ -50,10 +43,6 @@ export interface AgentView {
   /** Size of the context on the latest turn (input + cache writes + cache reads). */
   contextTokens: number
   startedAt: number
-  /** Where this worker's work stands in git (null for the coordinator, or before report_done). */
-  merge: 'committed' | 'review' | 'merged' | 'conflict' | 'nothing' | null
-  /** Conflicting files when merge is "conflict". */
-  conflictFiles: string[]
   /** Shut down on its own (Stop on its card, or stop_agent), not by stopping the mission:
    *  restarting the mission leaves it down. */
   shutDown?: boolean
@@ -71,7 +60,7 @@ export interface AgentView {
 export interface FeedEntry {
   id: number
   at: number
-  kind: 'spawn' | 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc' | 'waiting'
+  kind: 'message' | 'delivered' | 'done' | 'question' | 'steer' | 'stopped' | 'split' | 'commit' | 'merge' | 'conflict' | 'gate' | 'verifier' | 'main' | 'orc'
   /** Agent names within the mission (or "you"). */
   from: string
   to: string | null
@@ -80,14 +69,15 @@ export interface FeedEntry {
   status?: 'sent' | 'failed' | 'ok'
 }
 
-/** Checkpointed: every worker's diff waits for your review before it merges.
- *  Plan check: the coordinator proposes a split you approve; then merges are automatic.
- *  No check: merges are automatic. In every mode, Merge to main is your click. */
+/** Checkpointed: the mission's diff waits for your review before integrate_mission merges it into
+ *  the ORC branch. Plan check: the coordinator proposes its plan (the subagent split) you approve first.
+ *  No check: nothing waits. In every mode, Merge to main is your click. */
 export type Gating = 'checkpointed' | 'plan' | 'none'
 
 export interface SplitView {
   status: 'pending' | 'approved' | 'rejected'
   summary: string
+  /** The coordinator's planned subagent split (field name kept for saved states). */
   workers: { name: string; task: string }[]
   at: number
   note: string | null
@@ -142,9 +132,14 @@ export interface MissionView {
   tokens: number
   gating: Gating
   split: SplitView | null
-  /** Workers merged into integration/<mission>, in order. */
-  merged: string[]
+  /** The mission's own branch and worktree (the coordinator's cwd). Old missions: integration/<name>
+   *  and its _integration worktree. */
+  branch: string
+  worktree: string
+  /** Latest app-made commit on the mission branch (null until the first integrate_mission/Integrate). */
   integrationCommit: string | null
+  /** Checkpointed: the human's review of the mission diff before it is merged into the ORC branch. */
+  review: { status: 'pending' | 'approved'; commit: string | null; at: number } | null
   gate: GateView | null
   verifier: VerifierView | null
   mergedToMain: { commit: string; at: number } | null
@@ -174,11 +169,8 @@ export interface IntegrationEntry {
   n: number
   commit: string
   at: number
-  /** The mission's integration commit that went in. */
+  /** The mission branch's commit that went in. */
   integrationCommit: string | null
-  /** Workers (leads) merged into the mission at that moment, and their branches. */
-  leads: string[]
-  branches: string[]
   gate: { ok: boolean; command: string } | null
   verifier: { status: string; verdict: string | null } | null
   /** Short text: what changed since the previous integration. */
@@ -211,15 +203,13 @@ export interface SpaceView {
   models: Partial<RoleModels>
   /** Plan usage % (5-hour or weekly) at which this space's queue pauses. Default 80. */
   usageThreshold: number
-  /** Minutes a finished, merged lead may sit idle before The ORC stops it. 0 = off. Default 15. */
-  idleStopMinutes: number
   /** Most backlog-queue items running at once (1-10). 1 = one at a time, stacked. Default 2. */
   maxParallel: number
   /** Desktop notifications and the needs-you badge for this space's missions. Default on. */
   notifications: boolean
   /** Verified queue missions are integrated into the ORC branch automatically. Default on. */
   autoIntegrate: boolean
-  /** Free text prepended to the coordinator's prompt and every lead brief in this space. */
+  /** Free text prepended to the coordinator's prompt in this space. */
   briefPreamble: string
   /** A gate command guessed from the repo (e.g. "pnpm typecheck"), shown when gateCommand is null. */
   suggestedGate: string | null
@@ -256,15 +246,15 @@ export interface EnrollmentScan {
   missionPermissionMode: PermissionMode
 }
 
-/** Who a model setting applies to. lead = team leads; subagent = the leads' Agent-tool
+/** Who a model setting applies to. subagent = the coordinator's Agent-tool
  *  subagents (CLAUDE_CODE_SUBAGENT_MODEL); advisor = Claude Code's server-side advisor
  *  (`advisorModel` setting) for every session; verifier = the Verifier's claude -p. */
-export type ModelRole = 'coordinator' | 'lead' | 'subagent' | 'advisor' | 'verifier'
+export type ModelRole = 'coordinator' | 'subagent' | 'advisor' | 'verifier'
 /** null: Claude Code's own default (for advisor: no advisor). */
 export type RoleModels = Record<ModelRole, string | null>
-export const ModelRoles: ModelRole[] = ['coordinator', 'lead', 'subagent', 'advisor', 'verifier']
+export const ModelRoles: ModelRole[] = ['coordinator', 'subagent', 'advisor', 'verifier']
 /** Owner's defaults (2026-11-22), chosen to save subscription usage. */
-export const DefaultRoleModels: RoleModels = { coordinator: 'sonnet', lead: 'sonnet', subagent: 'haiku', advisor: 'fable', verifier: 'sonnet' }
+export const DefaultRoleModels: RoleModels = { coordinator: 'sonnet', subagent: 'haiku', advisor: 'fable', verifier: 'sonnet' }
 
 /** One backlog task. Each becomes its own mission (stacked on the previous one only when maxParallel is 1). */
 export interface QueueItem {
@@ -337,35 +327,23 @@ export interface StartMissionRequest {
   queueItemId?: string
 }
 
-/** Workers shown on the cards and the tree. An exited worker is removed: always once you
- *  dismissed it or it was shut down on its own, and while the mission runs whenever it exited.
- *  A stopped mission keeps the workers Stop ended (Restart brings them back). A worker whose
- *  diff waits for your review stays, since its card is where you review it; one left in a
- *  conflict stays until you dismiss it. The coordinator always stays. */
 /** The failure to put in the banner under the header, most severe first: a crashed agent, a
  *  merge conflict, then a failed gate. Null when nothing failed. */
 export type Failure =
   | { kind: 'crash'; agent: AgentView; text: string }
-  | { kind: 'conflict'; agent: AgentView; text: string }
   | { kind: 'gate'; text: string }
 
 export function missionFailure(m: MissionView): Failure | null {
   const crashed = m.agents.filter((a) => a.exitKind === 'crashed' && !a.dismissed).at(-1)
   if (crashed) return { kind: 'crash', agent: crashed, text: `${crashed.name} crashed${crashed.exitCode != null ? ` (exit ${crashed.exitCode})` : ''}: its session ended unexpectedly` }
-  const conflict = m.agents.find((a) => a.merge === 'conflict' && a.status !== 'exited') ?? m.agents.find((a) => a.merge === 'conflict')
-  if (conflict) return { kind: 'conflict', agent: conflict, text: `${conflict.name} conflicts with merged work${conflict.conflictFiles.length ? ` in ${conflict.conflictFiles.length} file${conflict.conflictFiles.length === 1 ? '' : 's'}` : ''}` }
   if (m.gate && !m.gate.ok && !m.gate.running && !m.mergedToMain) return { kind: 'gate', text: `The gate failed (exit ${m.gate.exitCode}): ${m.gate.command}` }
   return null
 }
 
+/** Sessions shown on the cards and the tree: the coordinator always; a merge agent only while it
+ *  runs (or crashed and is not dismissed). */
 export function shownAgents(m: MissionView): AgentView[] {
-  return m.agents.filter((a) => {
-    if (a.role !== 'worker' || a.status !== 'exited' || a.merge === 'review') return true
-    if (a.dismissed) return false
-    if (a.exitKind === 'crashed') return true
-    if (a.merge === 'conflict') return true
-    return !(a.shutDown || m.state === 'running')
-  })
+  return m.agents.filter((a) => a.role === 'coordinator' || a.status !== 'exited' || (a.exitKind === 'crashed' && !a.dismissed))
 }
 
 /** Autopilot for one space: when the queue runs empty, a read-only discovery session adds new tasks. */

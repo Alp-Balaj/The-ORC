@@ -149,58 +149,43 @@ async function ensureHealthyWorktree(repo: string, path: string, branch: string)
   return true
 }
 
-export const integrationBranch = (mission: string): string => `integration/${mission}`
-/** Worker names are [a-z0-9-], so "_integration" can never collide with one. */
-export const integrationPath = (repo: string, mission: string): string => join(repo, '.orc', 'worktrees', mission, '_integration')
+/** A mission's own git handles: its branch and its worktree (the coordinator's cwd). */
+export interface MissionRef { name: string; branch: string; path: string }
 
-/** The mission's integration worktree, created from `base` the first time. Merges happen
- *  there, never in the owner's checkout. */
-export async function ensureIntegration(repo: string, mission: string, base: string): Promise<string> {
+export const missionBranch = (mission: string): string => `mission/${mission}`
+/** Mission names are [a-z0-9-], so "_mission" can never collide with one. */
+export const missionPath = (repo: string, mission: string): string => join(repo, '.orc', 'worktrees', mission, '_mission')
+/** Missions started before the mission worktree existed: integration/<name> and its _integration. */
+export const legacyIntegrationBranch = (mission: string): string => `integration/${mission}`
+export const legacyIntegrationPath = (repo: string, mission: string): string => join(repo, '.orc', 'worktrees', mission, '_integration')
+export const missionRef = (repo: string, mission: string): MissionRef => ({ name: mission, branch: missionBranch(mission), path: missionPath(repo, mission) })
+
+/** The mission's worktree on its branch, created from `base` the first time (an existing branch is
+ *  kept with its commits). Returns the path. */
+export async function ensureMissionWorktree(repo: string, ref: MissionRef, base: string): Promise<string> {
   return serialized(repo, async () => {
-    const path = integrationPath(repo, mission)
+    const { path, branch } = ref
+    const branchOk = (await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })).code === 0
     if (existsSync(path)) {
-      const branchOk = (await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${integrationBranch(mission)}`], { allowFail: true })).code === 0
-      if (branchOk) await ensureHealthyWorktree(repo, path, integrationBranch(mission))
+      if (branchOk) await ensureHealthyWorktree(repo, path, branch)
     } else {
       await repairWorktrees(repo)
       await ensureOrcExcluded(repo)
-      const exists = await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${integrationBranch(mission)}`], { allowFail: true })
-      if (exists.code === 0) await git(repo, ['worktree', 'add', '-q', path, integrationBranch(mission)])
-      else await git(repo, ['worktree', 'add', '-q', '-b', integrationBranch(mission), path, base])
+      if (branchOk) await git(repo, ['worktree', 'add', '-q', path, branch])
+      else await git(repo, ['worktree', 'add', '-q', '-b', branch, path, base])
       await shareCodegraph(repo, path)
     }
     return path
   })
 }
 
-export type MergeResult =
-  | { kind: 'merged'; commit: string }
-  | { kind: 'up-to-date' }
-  | { kind: 'conflict'; files: string[] }
-
-/** Merges a worker branch into the integration worktree in one short serialized step. A
- *  conflict is always aborted cleanly and reported with the conflicting files: resolving it
- *  happens in a separate merge worktree (startConflictMerge), never here, so a conflict never
- *  holds this lock. */
-export async function mergeIntoIntegration(repo: string, mission: string, branch: string, message: string, _opts: { keepConflict?: boolean } = {}): Promise<MergeResult> {
-  return serialized(repo, async () => {
-    const wt = integrationPath(repo, mission)
-    // A merge left half-done (a crash) would make every later merge fail.
-    if ((await git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true })).code === 0) await git(wt, ['merge', '--abort'], { allowFail: true })
-    const already = await git(wt, ['merge-base', '--is-ancestor', branch, 'HEAD'], { allowFail: true })
-    if (already.code === 0) return { kind: 'up-to-date' as const }
-    const r = await git(wt, [...(await identityArgs(wt)), 'merge', '--no-ff', '--no-verify', '-m', message, branch], { allowFail: true })
-    if (r.code === 0) return { kind: 'merged' as const, commit: (await git(wt, ['rev-parse', 'HEAD'])).stdout }
-    const files = (await git(wt, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true })).stdout.split('\n').filter(Boolean)
-    await git(wt, ['merge', '--abort'], { allowFail: true })
-    if (files.length === 0) throw new GitError(`merge of ${branch} failed: ${r.stderr}`, r.stderr, r.code)
-    return { kind: 'conflict' as const, files }
-  })
+/** Whether a local branch exists. */
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
+  return (await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })).code === 0
 }
 
-/** A conflicting worker's own merge worktree and branch: the merge agent resolves there while
- *  the integration worktree stays free for other merges. Worker names are [a-z0-9-], so
- *  "_merge-" can never collide with one. */
+/** The merge worktree and branch of the ORC-branch merge agent (the key is OrcMergeKey). Worker
+ *  names are [a-z0-9-], so "_merge-" can never collide with one. */
 export const mergeBranchName = (mission: string, worker: string): string => `orc-merge/${mission}/${worker}`
 export const mergePath = (repo: string, mission: string, worker: string): string => join(repo, '.orc', 'worktrees', mission, `_merge-${worker}`)
 
@@ -225,65 +210,7 @@ async function removeMergeWorktree(repo: string, mission: string, worker: string
   await git(repo, ['branch', '-D', mergeBranchName(mission, worker)], { allowFail: true })
 }
 
-export type ConflictMerge = { kind: 'conflict'; files: string[]; path: string } | { kind: 'clean'; path: string }
-
-/** Creates the worker's merge worktree on a temporary branch at the integration tip and merges
- *  the worker's branch there, leaving the conflict markers for a merge agent. The lock is held
- *  only to create the worktree; the merge itself runs in that private worktree. */
-export async function startConflictMerge(repo: string, mission: string, worker: string, branch: string, message: string): Promise<ConflictMerge> {
-  const path = mergePath(repo, mission, worker)
-  await serialized(repo, async () => {
-    await removeMergeWorktree(repo, mission, worker)
-    await git(repo, ['worktree', 'add', '-q', '-b', mergeBranchName(mission, worker), path, integrationBranch(mission)])
-    await shareCodegraph(repo, path)
-  })
-  const r = await git(path, [...(await identityArgs(path)), 'merge', '--no-ff', '--no-verify', '-m', message, branch], { allowFail: true })
-  if (r.code === 0) return { kind: 'clean', path }
-  const files = (await git(path, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true })).stdout.split('\n').filter(Boolean)
-  if (files.length === 0) {
-    await discardMerge(repo, mission, worker)
-    throw new GitError(`merge of ${branch} failed: ${r.stderr}`, r.stderr, r.code)
-  }
-  return { kind: 'conflict', files, path }
-}
-
-export type ConcludeResult = { kind: 'merged'; commit: string } | { kind: 'markers'; files: string[] } | { kind: 'moved' }
-
-/** Moves the integration branch to the finished merge branch: the only step that holds the
- *  lock. A fast-forward when nothing else landed meanwhile, else a merge commit; if even that
- *  conflicts, `moved` (the caller starts over against the new tip). */
-export async function landMerge(repo: string, mission: string, worker: string, message: string): Promise<ConcludeResult> {
-  const r = await serialized(repo, async (): Promise<ConcludeResult> => {
-    const wt = integrationPath(repo, mission)
-    const mb = mergeBranchName(mission, worker)
-    if ((await git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true })).code === 0) await git(wt, ['merge', '--abort'], { allowFail: true })
-    const ff = await git(wt, ['merge-base', '--is-ancestor', 'HEAD', mb], { allowFail: true })
-    const m = ff.code === 0
-      ? await git(wt, ['merge', '--ff-only', '-q', mb], { allowFail: true })
-      : await git(wt, [...(await identityArgs(wt)), 'merge', '--no-ff', '--no-verify', '-m', message, mb], { allowFail: true })
-    if (m.code !== 0) {
-      await git(wt, ['merge', '--abort'], { allowFail: true })
-      return { kind: 'moved' }
-    }
-    return { kind: 'merged', commit: (await git(wt, ['rev-parse', 'HEAD'])).stdout }
-  })
-  if (r.kind === 'merged') await serialized(repo, () => removeMergeWorktree(repo, mission, worker))
-  return r
-}
-
-/** Concludes the merge a merge agent resolved in the worker's merge worktree: stages its edits,
- *  commits (the app owns git) and lands it on integration. Refuses while markers remain. */
-export async function concludeMerge(repo: string, mission: string, worker: string, files: string[], message: string): Promise<ConcludeResult> {
-  const wt = mergePath(repo, mission, worker)
-  const left = markersLeft(wt, files)
-  if (left.length) return { kind: 'markers', files: left }
-  await git(wt, ['add', '-u'])
-  await git(wt, ['add', '--', ...files], { allowFail: true })
-  await git(wt, [...(await identityArgs(wt)), 'commit', '--no-verify', '-m', message])
-  return landMerge(repo, mission, worker, message)
-}
-
-/** Gives up on a worker's merge worktree and branch. */
+/** Gives up on a merge worktree and branch (the ORC-branch merge agent's). */
 export async function discardMerge(repo: string, mission: string, worker: string): Promise<void> {
   return serialized(repo, () => removeMergeWorktree(repo, mission, worker))
 }
@@ -339,17 +266,17 @@ export interface CombinedDiff {
   commits: number
 }
 
-/** Everything the mission brings: base...integration. Once the mission was integrated into the ORC
+/** Everything the mission brings: base...mission branch. Once the mission was integrated into the ORC
  *  branch (base) that range is empty, so with `firstIntegration` (the commit of its first
  *  integration) the base is that commit's first parent: the ORC branch as it was before the
- *  mission landed, whose merge-base with the integration branch is the fork point. */
-export async function combinedDiff(repo: string, mission: string, base: string, firstIntegration?: string | null): Promise<CombinedDiff> {
+ *  mission landed, whose merge-base with the mission branch is the fork point. */
+export async function combinedDiff(repo: string, ref: MissionRef, base: string, firstIntegration?: string | null): Promise<CombinedDiff> {
   let from = base
   if (firstIntegration) {
     const p = await git(repo, ['rev-parse', '--verify', '-q', `${firstIntegration}^1`], { allowFail: true })
     if (p.code === 0 && p.stdout) from = p.stdout
   }
-  return rangeDiff(repo, from, integrationBranch(mission))
+  return rangeDiff(repo, from, ref.branch)
 }
 
 /** base...head: what head would bring to base. */
@@ -412,12 +339,12 @@ export type IntegrateResult =
 
 /** Merges a mission's integration branch into the ORC branch. A conflict is aborted cleanly and
  *  reported with its files; the ORC worktree is never left mid-merge. */
-export async function integrateIntoOrc(repo: string, mission: string, main: string): Promise<IntegrateResult> {
+export async function integrateIntoOrc(repo: string, ref: MissionRef, main: string): Promise<IntegrateResult> {
   return serialized(repo, async () => {
     const wt = await ensureOrcLocked(repo, main)
-    const branch = integrationBranch(mission)
+    const branch = ref.branch
     if (await isAncestor(wt, branch, 'HEAD')) return { kind: 'up-to-date' as const }
-    const r = await git(wt, [...(await identityArgs(wt)), 'merge', '--no-ff', '--no-verify', '-m', `Integrate ${mission} into the ORC branch`, branch], { allowFail: true })
+    const r = await git(wt, [...(await identityArgs(wt)), 'merge', '--no-ff', '--no-verify', '-m', `Integrate ${ref.name} into the ORC branch`, branch], { allowFail: true })
     if (r.code === 0) return { kind: 'merged' as const, commit: (await git(wt, ['rev-parse', 'HEAD'])).stdout }
     const files = (await git(wt, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true })).stdout.split('\n').filter(Boolean)
     await git(wt, ['merge', '--abort'], { allowFail: true })
@@ -432,11 +359,12 @@ export const OrcMergeKey = '_orc'
 
 export type OrcConflictMerge = { kind: 'conflict'; files: string[]; path: string } | { kind: 'clean'; path: string } | { kind: 'up-to-date' }
 
-/** Merges the mission's integration branch into the ORC branch in a throwaway merge worktree
+/** Merges the mission's branch into the ORC branch in a throwaway merge worktree
  *  (never the ORC worktree or the owner's checkout), leaving conflict markers for a merge agent. */
-export async function startOrcConflictMerge(repo: string, mission: string, main: string): Promise<OrcConflictMerge> {
+export async function startOrcConflictMerge(repo: string, ref: MissionRef, main: string): Promise<OrcConflictMerge> {
+  const mission = ref.name
   const path = mergePath(repo, mission, OrcMergeKey)
-  const branch = integrationBranch(mission)
+  const branch = ref.branch
   const up = await serialized(repo, async () => {
     const wt = await ensureOrcLocked(repo, main)
     if (await isAncestor(wt, branch, 'HEAD')) return true
@@ -556,44 +484,19 @@ export async function updateOrcFromMain(repo: string, main: string): Promise<Upd
   })
 }
 
-/** After a merge to main: remove the mission's worktrees and branches (they are in main now). */
-/** After a merge to main: remove the worktrees and branches of the workers that are in main
- *  now, and the integration worktree. Anything else (a worker still working, in review or in
- *  conflict) is left exactly as it is. */
-export async function cleanupMission(repo: string, mission: string, merged: { path: string; branch: string }[]): Promise<void> {
+/** After a merge to main: remove the mission's worktree and branch (they are in main now), and any
+ *  leftover ORC-merge worktrees of the mission. */
+export async function cleanupMission(repo: string, ref: MissionRef): Promise<void> {
   return serialized(repo, async () => {
-    for (const w of merged) {
-      await git(repo, ['worktree', 'remove', '--force', w.path], { allowFail: true })
-      await git(repo, ['branch', '-D', w.branch], { allowFail: true })
-    }
-    await git(repo, ['worktree', 'remove', '--force', integrationPath(repo, mission)], { allowFail: true })
+    const mission = ref.name
+    await git(repo, ['worktree', 'remove', '--force', ref.path], { allowFail: true })
     const leftover = (await git(repo, ['for-each-ref', '--format=%(refname:short)', `refs/heads/orc-merge/${mission}/`], { allowFail: true })).stdout.split('\n').filter(Boolean)
     for (const b of leftover) {
       await git(repo, ['worktree', 'remove', '--force', mergePath(repo, mission, b.slice(`orc-merge/${mission}/`.length))], { allowFail: true })
       await git(repo, ['branch', '-D', b], { allowFail: true })
     }
     await git(repo, ['worktree', 'prune'], { allowFail: true })
-    await git(repo, ['branch', '-D', integrationBranch(mission)], { allowFail: true })
-  })
-}
-
-/** One worker's change: base...branch. */
-export async function branchDiff(repo: string, base: string, branch: string): Promise<CombinedDiff> {
-  const numstat = (await git(repo, ['diff', '--numstat', `${base}...${branch}`])).stdout
-  const files = numstat.split('\n').filter(Boolean).map((l) => {
-    const [a, r, ...p] = l.split('\t')
-    return { path: p.join('\t'), added: Number(a) || 0, removed: Number(r) || 0 }
-  })
-  const patch = (await git(repo, ['diff', `${base}...${branch}`])).stdout
-  const commits = Number((await git(repo, ['rev-list', '--count', `${base}..${branch}`])).stdout) || 0
-  return { base, head: branch, files, patch: patch.length > 400_000 ? `${patch.slice(0, 400_000)}\n… (truncated)` : patch, commits }
-}
-
-/** Starts merging `integration` into a worker's worktree and leaves the conflict markers
- *  there for the worker to resolve. Its next commit concludes the merge. */
-export async function prepareConflict(repo: string, worktree: string, integration: string): Promise<void> {
-  return serialized(repo, async () => {
-    await git(worktree, [...(await identityArgs(worktree)), 'merge', '--no-ff', '--no-commit', integration], { allowFail: true })
+    await git(repo, ['branch', '-D', ref.branch], { allowFail: true })
   })
 }
 

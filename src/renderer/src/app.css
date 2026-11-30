@@ -325,9 +325,6 @@
 /* Shared section/panel title: matches the "Mission tree" title, in the accent color. */
 .section-title { font-size: var(--text-xs); font-weight: 500; text-transform: uppercase; letter-spacing: 0.025em; color: var(--color-primary); }
 
-/* Folded workers fade/slide in when a lead's "+N done" chip is expanded; none for reduced motion. */
-@keyframes orc-fold-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: no-preference) { .orc-fold-in { animation: orc-fold-in 160ms ease-out 1; } }
 
 .react-flow__minimap.tree-minimap { background: var(--color-panel); border: 1px solid var(--color-border); border-radius: 6px; box-shadow: none; opacity: 0.85; overflow: hidden; margin: 12px; }
 .react-flow__minimap.tree-minimap:hover { opacity: 1; }

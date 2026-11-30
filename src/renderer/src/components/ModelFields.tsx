@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { DefaultRoleModels, ModelRoles, type ModelRole, type RoleModels } from '../../../shared/types'
 import { Input } from './ui/input'
 
-export const roleLabel: Record<ModelRole, string> = { coordinator: 'Coordinator', lead: 'Team leads', subagent: 'Subagents', advisor: 'Advisor', verifier: 'Verifier' }
+export const roleLabel: Record<ModelRole, string> = { coordinator: 'Coordinator', subagent: 'Subagents', advisor: 'Advisor', verifier: 'Verifier' }
 
 /** Text per role; '' = not set here (inherits). 'none'/'default' stand for null. */
 export type ModelDraft = Record<ModelRole, string>

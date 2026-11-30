@@ -4,7 +4,7 @@
 #        ORC_SMOKE_SCENARIO=permission tests/e2e.sh <out-dir> '<prompt that needs a Bash approval>'
 set -u
 out=${1:?usage: tests/e2e.sh <out-dir> [prompt]}
-prompt=${2:-'Create two files in parallel with two workers: a.txt containing hello, and b.txt containing world.'}
+prompt=${2:-'Create two files in parallel with two subagents: a.txt containing hello, and b.txt containing world.'}
 here=$(cd "$(dirname "$0")/.." && pwd)
 sandbox="$HOME/Documents/Projects/orc-sandbox"
 # Clear worktrees and branches left by earlier smoke missions (sandbox only).
