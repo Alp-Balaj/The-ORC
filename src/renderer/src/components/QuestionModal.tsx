@@ -29,7 +29,6 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
   const all = useMemo(() => pendingQuestions(missions), [missions])
   const [snoozed, setSnoozed] = useState<Set<string>>(new Set())
   const [shown, setShown] = useState(false) // opened (after the typing pause)
-  const [forced, setForced] = useState(false) // reopened by the owner: ignore snoozes
   const [idx, setIdx] = useState(0)
   const [text, setText] = useState('')
   const lastKey = useRef(0)
@@ -44,7 +43,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
     })
   }, [all])
 
-  const queue = useMemo(() => (forced ? all : all.filter((q) => !snoozed.has(q.key))), [all, snoozed, forced])
+  const queue = useMemo(() => all.filter((q) => !snoozed.has(q.key)), [all, snoozed])
   const cur = queue[Math.min(idx, Math.max(queue.length - 1, 0))] as Q | undefined
   // The hidden replay switches the modal off (localStorage) so its other checks can click through.
   const off = (() => { try { return localStorage.getItem('orc.questionModal') === 'off' } catch { return false } })()
@@ -59,7 +58,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
 
   // Open once the owner has paused typing; close when nothing is left to show.
   useEffect(() => {
-    if (!want) { setShown(false); setForced(false); return }
+    if (!want) { setShown(false); return }
     if (shown) return
     const wait = Math.max(0, lastKey.current + TYPING_PAUSE - Date.now())
     const t = setTimeout(() => {
@@ -69,13 +68,17 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
     return () => clearTimeout(t)
   }, [want, shown, all])
 
-  // Take focus onto the dialog itself (never an input) when it opens.
-  useEffect(() => { if (shown) panel.current?.focus() }, [shown])
+  // On open remember what had focus (e.g. the terminal) and take focus onto the dialog itself
+  // (never an input); on any close path give focus back if that element is still in the DOM.
+  useEffect(() => {
+    if (!shown) return
+    const prev = document.activeElement as HTMLElement | null
+    panel.current?.focus()
+    return () => { if (prev && prev.isConnected && prev !== document.body) prev.focus() }
+  }, [shown])
   useEffect(() => { setText('') }, [cur?.key])
 
   const snooze = useCallback((keys: string[]) => {
-    setForced(false)
-    setIdx(0)
     setSnoozed((s) => new Set([...s, ...keys]))
   }, [])
 
@@ -85,7 +88,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
       const el = e.target as Element | null
       if (!el?.closest?.('[data-testid=waiting-chip], [data-testid=question-banner]')) return
       if (all.length === 0) return
-      setForced(true)
+      setSnoozed(new Set()) // reopening un-snoozes everything
       setIdx(0)
       setShown(true)
     }
@@ -104,7 +107,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
   const go = (d: number): void => setIdx((x) => (Math.min(x, n - 1) + d + n) % n)
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" data-testid="question-modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && snooze(queue.map((q) => q.key))}>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" data-testid="question-modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && snooze([cur.key])}>
       <div
         ref={panel}
         tabIndex={-1}
@@ -114,7 +117,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
         data-testid="question-modal"
         className={dialogPanel('md', 'border-needs/50 outline-none')}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); snooze(queue.map((q) => q.key)) }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); snooze([cur.key]) }
           else if (n > 1 && e.target === e.currentTarget && e.key === 'ArrowRight') go(1)
           else if (n > 1 && e.target === e.currentTarget && e.key === 'ArrowLeft') go(-1)
         }}
@@ -132,7 +135,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
               <Button variant="ghost" size="icon" onClick={() => go(1)} title="Next question" aria-label="Next question"><ChevronRight /></Button>
             </div>
           )}
-          <Button variant="ghost" size="icon" onClick={() => snooze(queue.map((q) => q.key))} title="Snooze (Esc). It stays in the “waiting on you” chip" aria-label="Snooze"><X /></Button>
+          <Button variant="ghost" size="icon" onClick={() => snooze([cur.key])} title="Snooze (Esc). It stays in the “waiting on you” chip" aria-label="Snooze"><X /></Button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-3 text-sm" data-testid="question-modal-text">{cur.question}</div>
         <div className="flex flex-col gap-2 border-t px-4 py-3">
@@ -146,8 +149,11 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
           <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); answer(text) }}>
             <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type your own answer" aria-label="Your answer" data-testid="question-modal-input" />
             <Button type="submit" size="sm" disabled={!text.trim()} data-testid="question-modal-send">Send</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => snooze(queue.map((q) => q.key))} data-testid="question-modal-snooze">Answer later</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => snooze([cur.key])} data-testid="question-modal-snooze">Answer later</Button>
           </form>
+          {n > 1 && (
+            <button type="button" className="self-end text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" data-testid="question-modal-snooze-all" onClick={() => snooze(queue.map((q) => q.key))}>Snooze all ({n})</button>
+          )}
         </div>
       </div>
     </div>
