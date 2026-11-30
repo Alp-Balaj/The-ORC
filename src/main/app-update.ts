@@ -1,4 +1,5 @@
 import { app, type IpcMain } from 'electron'
+import { quitWithDeadline } from './quit-deadline.ts'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -6,18 +7,19 @@ import { join, resolve } from 'node:path'
 
 let running: Promise<string> | null = null
 let beforeForcedExit: () => void = () => {}
-/** index.ts registers the save-and-stop-sessions routine the forced exit runs first. */
+/** index.ts registers the idempotent save-and-stop-sessions routine. */
 export function setBeforeForcedExit(fn: () => void): void {
   beforeForcedExit = fn
 }
 
-/** Graceful app.quit(), then a bounded force-exit: a hung shutdown (open window, pty/claude children) must not keep the old app alive. */
-export function quitWithDeadline(graceMs = 6000): void {
-  app.quit()
-  setTimeout(() => {
-    try { beforeForcedExit() } catch (err) { console.error('forced-exit cleanup failed', err) }
-    app.exit(0)
-  }, graceMs).unref()
+/** Graceful app.quit(), then a bounded force-exit: a hung shutdown must not keep the old app alive. */
+function quitNow(): void {
+  quitWithDeadline({
+    quit: () => app.quit(),
+    cleanup: () => beforeForcedExit(),
+    exit: (c) => app.exit(c),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return { cancel: () => clearTimeout(t) } }
+  })
 }
 
 /** True when this process runs from the stable copy that scripts/orc-app.sh builds (not dev, not a worktree's Run app copy). */
@@ -48,7 +50,7 @@ export function updateApp(script = join(app.getAppPath(), 'scripts', 'orc-app.sh
       if (!err) {
         if (!isStableCopy()) return resolveRun('Updated')
         relaunchAfterExit(app.getAppPath())
-        setTimeout(() => quitWithDeadline(), 300)
+        setTimeout(quitNow, 300)
         return resolveRun('Restarting')
       }
       const tail = `${stderr}\n${stdout}`.trim().split('\n').slice(-6).join('\n')

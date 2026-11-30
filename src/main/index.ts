@@ -761,23 +761,24 @@ app.whenReady().then(async () => {
 })
 // app.quit() and Ctrl+Q skip window-all-closed and go through before-quit: save there too,
 // before sessions are killed, then freeze.
-setBeforeForcedExit(() => {
+// Run-once: window-all-closed, before-quit and the forced exit may all get here.
+let stoppedAll = false
+const stopAll = (): void => {
   saveNow()
   frozen = true
+  if (stoppedAll) return
+  stoppedAll = true
   appRunner.shutdown()
   missions.shutdown()
   control.close()
-})
+}
+setBeforeForcedExit(stopAll)
 app.on('before-quit', () => {
   saveNow()
   frozen = true
 })
 app.on('window-all-closed', () => {
   win = null
-  saveNow()
-  frozen = true
-  appRunner.shutdown()
-  missions.shutdown()
-  control.close()
+  stopAll()
   app.quit()
 })
