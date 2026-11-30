@@ -4,12 +4,15 @@ import { guardWindow, openExternal } from './open-external.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import type { AutopilotPatch, MainToolSettings, MissionView, PermissionMode, StartMissionRequest } from '../shared/types.ts'
+import type { AutopilotPatch, MainToolSettings, MissionView, PermissionMode, RulesView, StartMissionRequest } from '../shared/types.ts'
 import { isMainSessionTerminal, mainSessionTerminalId } from '../shared/types.ts'
 import type { SpacePatch } from '../preload/index.ts'
 import { ControlServer } from './control-server.ts'
 import { HistoryIndex } from './history-index.ts'
 import { renameOver } from './rename-over.ts'
+import { claudeAccounts } from './claude-accounts.ts'
+import { configLinks, cleanText, proposeEditsPrompt, rememberPrompt, RuleStore } from './rules.ts'
+import { pastRecords } from './records.ts'
 import { Missions } from './missions.ts'
 import { MainSession } from './main-session.ts'
 import { MainConfirms, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
@@ -262,6 +265,15 @@ const control = new ControlServer({
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c) => missions.integrateMission(c),
   setReady: (c, r, why) => missions.setReady(c, r, why),
+  suggestRule: (c, input) => {
+    const info = missions.callerInfo(c)
+    if (!info) return 'suggest_rule: unknown caller (no mission found for this session).'
+    if (info.role !== 'coordinator') return 'suggest_rule: refused. Only the mission coordinator suggests rules; tell your coordinator instead.'
+    const r = rules.suggest({ ...input, mission: info.missionName, missionId: info.missionId })
+    return r.ok
+      ? 'Pending: the human reviews this rule suggestion in The ORC. You will get a message starting with [The ORC] when they accept or dismiss it. Until then the rule is not saved.'
+      : `Not suggested: ${r.error}`
+  },
   searchHistory: (c, query, limit) => {
     const main = mainByTerminal(c)
     if (main) return historyIdx().search({ recordsDir: spaces.recordsPath(main.repoPath), repoRoot: main.repoPath, query, limit: limit ?? undefined })
@@ -396,6 +408,23 @@ autopilots = new Autopilots({
   file: smoke ? null : join(app.getPath('userData'), 'autopilot.json')
 })
 const autopilot = autopilots
+// Global rules file (src/main/rules.ts): smoke runs keep it in their out dir.
+let ruleLinks = configLinks(join(smoke ?? app.getPath('userData'), 'rules.md'), [{ name: 'Default', configDir: null }])
+const rules = new RuleStore(join(smoke ?? app.getPath('userData'), 'rules.md'))
+rules.init()
+rules.onChange = () => send('rules:changed', { ...rules.view(), configLinks: ruleLinks })
+// A decision goes to the coordinator that made the suggestion; if it is gone, nothing is sent.
+rules.onDecided = (outcome, summary, missionId) => {
+  if (missionId) missions.messageCoordinator(missionId, `[The ORC] Rule suggestion ${outcome}: ${summary}.`)
+}
+async function rulesView(): Promise<RulesView> {
+  const accounts = await claudeAccounts.list()
+  ruleLinks = configLinks(rules.file, accounts.map((a) => ({ name: a.name, configDir: claudeAccounts.configDirOf(a.id) })))
+  return { ...rules.view(), configLinks: ruleLinks }
+}
+function coordinatorNote(missionId: string, text: string): { ok: boolean; error?: string } {
+  return missions.messageCoordinator(missionId, text) ? { ok: true } : { ok: false, error: "The mission's coordinator is not running." }
+}
 if (smoke) {
   // A hidden window stops producing frames after a while; screenshots then never arrive.
   app.commandLine.appendSwitch('disable-renderer-backgrounding')
@@ -551,6 +580,22 @@ ipcMain.handle('queue:clear', (_e, root: string, scope: 'done' | 'all') => queue
 ipcMain.handle('queue:reorder', (_e, root: string, ids: string[]) => queue.reorder(root, ids))
 ipcMain.handle('queue:start', (_e, root: string, permissionMode: PermissionMode) => queue.start(root, permissionMode))
 ipcMain.handle('queue:pause', (_e, root: string) => queue.pause(root))
+ipcMain.handle('rules:get', () => rulesView())
+ipcMain.handle('rules:accept', (_e, id: string) => rules.accept(id))
+ipcMain.handle('rules:dismiss', (_e, id: string) => rules.dismiss(id))
+ipcMain.handle('rules:edit', (_e, line: number, text: string) => rules.editLine(line, text))
+ipcMain.handle('rules:delete', (_e, line: number) => rules.deleteLine(line))
+ipcMain.handle('rules:remember', (_e, missionId: string, text: string) => {
+  const t = cleanText(text)
+  return t.ok ? coordinatorNote(missionId, rememberPrompt(t.text, rules.view().rules)) : { ok: false, error: t.error }
+})
+ipcMain.handle('rules:propose-edits', (_e, missionId: string, n?: number) => {
+  const m = missions.views().find((v) => v.id === missionId)
+  if (!m) return { ok: false, error: 'Unknown mission.' }
+  const count = n && n > 0 ? Math.min(n, 20) : 5
+  const records = pastRecords(spaces.recordsPath(m.repoPath), null, count)
+  return coordinatorNote(missionId, proposeEditsPrompt(rules.view().rules, records, count))
+})
 ipcMain.handle('autopilot:list', () => autopilot.list())
 ipcMain.handle('autopilot:set', (_e, root: string, patch: AutopilotPatch) => autopilot.set(root, patch))
 ipcMain.handle('usage:get', () => planUsage.view())

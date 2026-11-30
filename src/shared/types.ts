@@ -401,3 +401,8 @@ export interface MainToolSettings {
   skipMergeConfirm: boolean
   skipPushConfirm: boolean
 }
+
+/** Global rules (src/main/rules.ts): one suggestion waiting for the human's decision. */
+export type RuleSuggestionView = { id: string; op: 'add' | 'replace' | 'drop'; line?: number; currentText?: string; text?: string; why?: string; mission?: string; createdAt: number }
+/** The global rules file as the renderer sees it. */
+export type RulesView = { path: string; max: 10; rules: string[]; pending: RuleSuggestionView[]; configLinks: { label: string; configDir: string; importLine: string }[] }
