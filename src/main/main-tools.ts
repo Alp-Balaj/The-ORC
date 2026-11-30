@@ -89,3 +89,11 @@ export function missionsSummary(views: MissionView[]): string {
   if (!views.length) return 'No missions yet.'
   return [section('WAITING ON YOU', waiting), section('RUNNING', running), section('DONE', done)].join('\n\n')
 }
+
+/** One plain word for where a mission is in its life. */
+export function lifecycleOf(m: MissionView): string {
+  if (m.mergedToMain) return m.state === 'stopped' ? 'finished: merged to main, sessions closed' : 'finished: merged to main (sessions closing)'
+  if (m.state === 'stopped') return 'stopped: sessions closed, not resumed on launch'
+  if (m.integrated) return 'running: integrated into the ORC branch, awaiting merge to main (sessions stay open until merged or stopped)'
+  return 'running'
+}

@@ -427,7 +427,7 @@ export interface MainSessionView {
 /** A main-session tool (merge_to_main / push) waiting for the human's one in-app confirmation. */
 export interface MainConfirmRequest {
   id: string
-  tool: 'merge_to_main' | 'push'
+  tool: 'merge_to_main' | 'push' | 'stop_mission'
   title: string
   /** What will be merged/pushed, one line each. */
   detail: string[]

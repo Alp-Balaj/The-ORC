@@ -11,7 +11,7 @@ import type { TerminalHost } from './terminals.ts'
 import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
-import { appendRecord, correctionsBody, pastRecords, recordPath, usageBody } from './records.ts'
+import { appendRecord, correctionsBody, pastRecords, recordOutcome, recordPath, usageBody } from './records.ts'
 
 /** Silence (no hook at all) after which a lead background-task counter is considered stuck and reset. */
 const WAITING_STALE_MS = 15 * 60_000
@@ -404,6 +404,25 @@ export class Missions implements ControlHandlers {
       const agent = m.agents.get(orc.agent)
       if (agent) this.gitWork = this.gitWork.then(() => this.orcMergerFailed(m, agent, orc, 'was stopped with the mission')).catch(() => {})
     }
+  }
+
+  /** Stops a mission for good (sessions ended, state saved as stopped so it is not resumed at launch)
+   *  and writes its record with outcome "stopped". A mission already merged keeps its "merged" record.
+   *  Returns what happened, or null when the mission is unknown. */
+  stopMissionRecorded(id: string): { sessions: string[]; record: string | null; alreadyStopped: boolean } | null {
+    const m = this.missions.get(id)
+    if (!m) return null
+    const sessions = [...m.agents.values()].filter((a) => a.status !== 'exited').map((a) => a.sessionName)
+    const alreadyStopped = m.state === 'stopped'
+    this.stopMission(id)
+    let record: string | null = null
+    const dir = this.recordsDirFor(m.repoPath)
+    if (dir) record = recordPath(dir, m.name, m.createdAt)
+    if (!m.mergedToMain && !(record && recordOutcome(record))) {
+      this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
+      this.record(m, 'Outcome', `stopped\n\nStopped before merging to main${m.integrated ? ' (it had been integrated into the ORC branch)' : ''}. Sessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
+    }
+    return { sessions: alreadyStopped ? [] : sessions, record, alreadyStopped }
   }
 
   // ControlHandlers ---------------------------------------------------------
@@ -997,6 +1016,7 @@ export class Missions implements ControlHandlers {
       m.mergedToMain = { commit: r.commit, at }
       this.record(m, `Merged into ${main}`, `With the ORC branch, commit \`${r.commit}\`.\n\nSessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
       this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
+      this.record(m, 'Outcome', `merged\n\nMerged into ${main} at \`${r.commit}\`. Sessions closed.`)
       this.feed(m, { kind: 'main', from: 'you', to: null, text: `merged into ${main} at ${r.commit.slice(0, 8)}`, status: 'ok' })
     }
     // Which integrations are in main is read from git (a partial merge can leave later ones out).

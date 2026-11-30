@@ -47,15 +47,17 @@ export interface ServerHandlers extends ControlHandlers {
   /** Coordinator only: appends tasks to the caller's space backlog queue. */
   addToQueue(caller: string, tasks: { title: string; details?: string }[]): Promise<string> | string
   /** Main session only: a read-only overview of every mission and space. */
-  listMissions(caller: string): string
+  listMissions(caller: string): Promise<string> | string
   /** Main session only: starts a mission in a space with the main session's permission mode. */
   startMission(caller: string, repoPath: string, name: string, brief: string): Promise<string>
   /** Main session only: merges the repo's ORC branch into main after the human confirms. */
   mergeToMain(caller: string): Promise<string>
   /** Main session only: pushes a branch (null: the main branch) after the human confirms. */
   pushBranch(caller: string, branch: string | null): Promise<string>
+  /** Main session only: stops a mission's coordinator and leads for good, after the human confirms. */
+  stopMission(caller: string, name: string): Promise<string>
   /** Main session only: what is waiting on the human, running and done across all missions. */
-  missionsSummary(caller: string): string
+  missionsSummary(caller: string): Promise<string> | string
 }
 
 const MaxBody = 1024 * 1024
@@ -90,7 +92,7 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
   coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
   worker: new Set(['report_done', 'ask_human', 'search_history']),
-  main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission', 'merge_to_main', 'push', 'missions_summary'])
+  main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission', 'merge_to_main', 'push', 'missions_summary', 'stop_mission'])
 }
 
 function buildMcp(caller: string, h: ServerHandlers): McpServer {
@@ -245,7 +247,7 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
         'Main session only. Read-only overview of all missions and spaces (state, leads, branches, merge status).',
       inputSchema: {}
     },
-    async () => text(h.listMissions(caller))
+    async () => text(await h.listMissions(caller))
   )
   server.registerTool(
     'start_mission',
@@ -262,6 +264,15 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       }
     },
     async ({ repoPath, name, brief }) => text(await h.startMission(caller, repoPath, name, brief))
+  )
+  server.registerTool(
+    'stop_mission',
+    {
+      description:
+        'Main session only, only when the human asks: stops a mission for good (coordinator and every lead; not resumed on launch) and writes its history record with outcome "stopped". The human confirms in the app first; the result may be "cancelled by human".',
+      inputSchema: { name: z.string().min(1).describe('Mission name (from list_missions)') }
+    },
+    async ({ name }) => text(await h.stopMission(caller, name))
   )
   server.registerTool(
     'merge_to_main',
@@ -290,7 +301,7 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
         'Main session only. Across all missions: what is WAITING ON YOU (the human), RUNNING, and DONE.',
       inputSchema: {}
     },
-    async () => text(h.missionsSummary(caller))
+    async () => text(await h.missionsSummary(caller))
   )
   return server
 }
