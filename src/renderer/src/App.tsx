@@ -12,6 +12,7 @@ import { MissionTree } from './components/MissionTree'
 import { SinceAway } from './components/SinceAway'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { QuestionModal } from './components/QuestionModal'
+import { IntegrationTimelineHost } from './components/IntegrationTimeline'
 import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
 import { RulesPanel } from './components/RulesPanel'
@@ -980,6 +981,7 @@ export function App(): React.JSX.Element {
       />
       <ShortcutsDialog open={dialog === 'shortcuts'} onClose={closeDialog} />
       <QuestionModal missions={missions} />
+      <IntegrationTimelineHost missions={missions} />
       <MainConfirmDialog />
       <AccountsScreen open={dialog === 'accounts'} onClose={closeDialog} />
       <RulesPanel open={dialog === 'rules'} onClose={closeDialog} missions={missions} currentMissionId={mission?.id ?? null} />

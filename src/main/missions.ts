@@ -2,7 +2,7 @@ import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { DefaultRoleModels, ModelRoles, settledStatus, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
+import { DefaultRoleModels, ModelRoles, settledStatus, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
 import type { ControlHandlers, HookEvent } from './control-server.ts'
@@ -53,9 +53,10 @@ export interface SavedState {
   version: 1
   savedAt: number
   /** models/mainBranch/queueItemId are missing in states saved before 2026-11-22 (which had `model`). */
-  missions: (Omit<Mission, 'agents' | 'held' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrateError' | 'readyHold'> & {
+  missions: (Omit<Mission, 'agents' | 'held' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold'> & {
     readyHold?: Mission['readyHold']
     integrated?: Mission['integrated']
+    integrations?: Mission['integrations']
     integrateError?: Mission['integrateError']
     models?: RoleModels
     mainBranch?: string
@@ -106,6 +107,7 @@ interface Mission {
   /** Runtime only: the coordinator was already shown the raw send-backs once (curated Corrections). */
   correctionsAsked?: boolean
   integrated: IntegratedView | null
+  integrations: IntegrationEntry[]
   integrateError: { message: string; files: string[]; at: number } | null
   /** The human's first prompt to the coordinator: what the Verifier checks against. */
   brief: string | null
@@ -115,6 +117,17 @@ interface Mission {
   held: string[]
   /** Its record note has been started (brief written). */
   recorded?: boolean
+}
+
+/** A mission saved before the history existed: its one integration is the only entry. */
+function migratedEntry(i: IntegratedView, merged: string[], gate: Mission['gate'], verifier: Mission['verifier'], inMain: boolean): IntegrationEntry {
+  const verdict = verifier?.status === 'done' ? /VERDICT:\s*(\w+)/.exec(verifier.report)?.[1]?.toUpperCase() ?? null : null
+  return {
+    n: 1, commit: i.commit, at: i.at, integrationCommit: i.integrationCommit, leads: [...merged], branches: [],
+    gate: gate && !gate.running ? { ok: gate.ok, command: gate.command } : null,
+    verifier: verifier && verifier.status !== 'running' ? { status: verifier.status, verdict } : null,
+    summary: 'Integration recorded before the history existed.', stats: null, inMain
+  }
 }
 
 /** Feed entries kept per mission (every change resends the views). */
@@ -182,7 +195,7 @@ export class Missions implements ControlHandlers {
   launcher: Launcher = (args) => ({ command: 'claude', args })
   /** Git operations. Tests swap in fakes. */
   git: Pick<typeof gitOps, 'addWorktree' | 'branchesUnder' | 'currentBranch' | 'repoRoot'> &
-    Pick<typeof missionGit, 'commitAll' | 'ensureIntegration' | 'mergeIntoIntegration' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'cleanupMission' | 'branchDiff' | 'prepareConflict' | 'startConflictMerge' | 'landMerge' | 'concludeMerge' | 'discardMerge' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge'> = { ...gitOps, ...missionGit }
+    Pick<typeof missionGit, 'commitAll' | 'ensureIntegration' | 'mergeIntoIntegration' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'diffRange' | 'cleanupMission' | 'branchDiff' | 'prepareConflict' | 'startConflictMerge' | 'landMerge' | 'concludeMerge' | 'discardMerge' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge'> = { ...gitOps, ...missionGit }
 
   private readonly terminals: TerminalHost
   private readonly changed: (missions: MissionView[]) => void
@@ -277,6 +290,7 @@ export class Missions implements ControlHandlers {
         verifier: m.verifier,
         mergedToMain: m.mergedToMain,
         integrated: m.integrated,
+        integrations: m.integrations,
         readyHold: m.readyHold,
         integrateError: m.integrateError,
         integrating: this.integrating.has(m.id),
@@ -323,6 +337,7 @@ export class Missions implements ControlHandlers {
       verifier: null,
       mergedToMain: null,
       integrated: null,
+      integrations: [],
       readyHold: null,
       integrateError: null,
       brief: req.brief?.trim() || null,
@@ -741,6 +756,7 @@ export class Missions implements ControlHandlers {
     // A mission stacked on another one (before the ORC branch existed) brings that one in too.
     for (const m of [mission, ...this.stackChain(mission)]) {
       m.integrated = { commit, at, integrationCommit: m.integrationCommit }
+      this.addIntegration(m, commit, at)
       m.integrateError = null
       m.readyHold = null
       if (m !== mission) this.feed(m, { kind: 'main', from: 'you', to: null, text: `integrated into ${missionGit.OrcBranch} with ${mission.name}`, status: 'ok' })
@@ -748,6 +764,39 @@ export class Missions implements ControlHandlers {
     this.record(mission, `Integrated into ${missionGit.OrcBranch}`, `Commit \`${commit}\`.`)
     this.feed(mission, { kind: 'main', from: 'you', to: null, text: newCommit ? `integrated into ${missionGit.OrcBranch} at ${commit.slice(0, 8)}` : `already on ${missionGit.OrcBranch}`, status: 'ok' })
     return { ok: true, message: newCommit ? `Integrated into ${missionGit.OrcBranch} at ${commit.slice(0, 8)}.` : `Already on ${missionGit.OrcBranch}.` }
+  }
+
+  /** Records one integration as its own entry. The same commit again (already on the ORC branch)
+   *  only refreshes the latest entry. The file counts arrive a moment later (git diff). */
+  private addIntegration(m: Mission, commit: string, at: number): void {
+    const last = m.integrations[m.integrations.length - 1]
+    if (last && last.commit === commit) { last.at = at; last.integrationCommit = m.integrationCommit; return }
+    const verdict = m.verifier?.status === 'done' ? /VERDICT:\s*(\w+)/.exec(m.verifier.report)?.[1]?.toUpperCase() ?? null : null
+    const branches = m.merged.map((w) => m.agents.get(w)?.branch).filter((b): b is string => !!b)
+    const entry: IntegrationEntry = {
+      n: m.integrations.length + 1, commit, at, integrationCommit: m.integrationCommit,
+      leads: [...m.merged], branches,
+      gate: m.gate && !m.gate.running ? { ok: m.gate.ok, command: m.gate.command } : null,
+      verifier: m.verifier && m.verifier.status !== 'running' ? { status: m.verifier.status, verdict } : null,
+      summary: last ? `Merged ${m.merged.length} lead${m.merged.length === 1 ? '' : 's'} since integration ${last.n}.` : `First integration: ${m.merged.length} lead${m.merged.length === 1 ? '' : 's'} merged.`,
+      stats: null, inMain: false
+    }
+    m.integrations.push(entry)
+    const base = last ? last.commit : `${commit}^1`
+    void this.git.diffRange(m.repoPath, base, commit).then((d) => {
+      entry.stats = { files: d.files.length, added: d.files.reduce((a, f) => a + f.added, 0), removed: d.files.reduce((a, f) => a + f.removed, 0), commits: d.commits }
+      entry.summary = `${last ? `Since integration ${last.n}: ` : ''}${d.files.length} file${d.files.length === 1 ? '' : 's'} changed, +${entry.stats.added} −${entry.stats.removed}, ${d.commits} commit${d.commits === 1 ? '' : 's'}.`
+      this.emit()
+    }).catch(() => {})
+  }
+
+  /** Diff of one integration against the mission's previous one (or what it added to the ORC branch). */
+  async integrationDiff(missionId: string, n: number): Promise<DiffView | null> {
+    const m = this.missions.get(missionId)
+    const e = m?.integrations.find((x) => x.n === n)
+    if (!m || !e) return null
+    const prev = m.integrations.find((x) => x.n === n - 1)
+    return this.git.diffRange(m.repoPath, prev ? prev.commit : `${e.commit}^1`, e.commit)
   }
 
   /** Starts a merge agent for a conflict with the ORC branch, in a throwaway merge worktree.
@@ -942,6 +991,7 @@ export class Missions implements ControlHandlers {
     const at = Date.now()
     for (const m of done) {
       m.mergedToMain = { commit: r.commit, at }
+      for (const e of m.integrations) e.inMain = true
       this.record(m, `Merged into ${main}`, `With the ORC branch, commit \`${r.commit}\`.\n\nSessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
       this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
       this.feed(m, { kind: 'main', from: 'you', to: null, text: `merged into ${main} at ${r.commit.slice(0, 8)}`, status: 'ok' })
@@ -1793,7 +1843,7 @@ export class Missions implements ControlHandlers {
         id: m.id, name: m.name, repoPath: m.repoPath, baseBranch: m.baseBranch, permissionMode: m.permissionMode,
         models: m.models, mainBranch: m.mainBranch, queueItemId: m.queueItemId, state: m.state, createdAt: m.createdAt, feed: m.feed.slice(-MaxFeed), gating: m.gating,
         split: m.split, merged: m.merged, integrationCommit: m.integrationCommit, gate: m.gate,
-        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
+        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
         agents: [...m.agents.values()].map((a) => ({
           ...agentView(a),
           transcriptPath: a.tally?.path ?? null,
@@ -1818,7 +1868,7 @@ export class Missions implements ControlHandlers {
     }
     for (const sm of saved.missions) {
       if (this.missions.has(sm.id)) continue
-      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrateError, readyHold, ...rest } = sm
+      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, ...rest } = sm
       // Saved before per-role models: keep what it ran with (one model, or Claude Code's defaults).
       const legacy = legacyModel?.trim() || null
       const mission: Mission = {
@@ -1827,6 +1877,8 @@ export class Missions implements ControlHandlers {
         mainBranch: mainBranch ?? rest.baseBranch,
         queueItemId: queueItemId ?? null,
         integrated: integrated ?? null,
+        // Saved with one integration only: it becomes the single entry.
+        integrations: integrations ?? (integrated ? [migratedEntry(integrated, rest.merged, rest.gate, rest.verifier, !!rest.mergedToMain)] : []),
         readyHold: readyHold ?? null,
         integrateError: integrateError ?? null,
         agents: new Map(),
