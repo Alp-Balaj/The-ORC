@@ -40,4 +40,4 @@ export function layoutTree(nodes: TreeInput[], gapX = 148, gapY = 92): Placed[] 
 }
 
 /** Card size and spacing of the mission tree (coordinator and merge agent cards). */
-export const cardSizes = { cardW: 148, cardH: 66, gapX: 14, gapY: 36 }
+export const cardSizes = { cardW: 148, cardH: 66, gapX: 14, gapY: 36, rowGap: 6, indent: 14, stackTrunk: 7, stackTop: 10 }

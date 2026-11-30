@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkerType, ReactFlow, ReactFlowProvider, Background, BackgroundVariant, BaseEdge, Handle, MiniMap, Panel, Position, PanOnScrollMode, useNodesState, useReactFlow, useStore, useStoreApi, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Check, Circle, CircleDashed, Crown, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, ChevronRight, Circle, CircleDashed, Crown, LoaderCircle, Maximize, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AgentStatus, AgentView, FeedEntry } from '../../../shared/types'
 import { agentHumanStatus, type HumanStatus } from '../../../shared/comms'
 import { layoutTree, cardSizes } from '../../../shared/tree-layout'
@@ -12,7 +12,7 @@ import { StatusPill } from './StatusPill'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
 /** `level`: 1 for the coordinator, 2 for a worker or merge agent (its depth in the tree, plus one). */
-type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; tab: boolean; level: number; label: string }
+type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; tab: boolean; level: number; label: string; fold: { folded: boolean; count: number; toggle: () => void } | null }
 type TreeNodeData = AgentNodeData
 
 /** Below this zoom a node shows only a larger dot and its name. */
@@ -22,6 +22,7 @@ const SemanticZoom = 0.6
 const CardChars = 16
 const FarCardChars = 11
 // Handles are invisible anchor points; every edge names the one it uses.
+const trunkHandle: React.CSSProperties = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, pointerEvents: 'none', left: cardSizes.stackTrunk }
 const hidden: React.CSSProperties = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, pointerEvents: 'none' }
 
 /** Tree handles (in, out) and message handles on both sides (msg-l, msg-r). */
@@ -30,6 +31,8 @@ function Handles(): React.JSX.Element {
     <>
       <Handle id="in" type="target" position={Position.Top} style={hidden} />
       <Handle id="out" type="source" position={Position.Bottom} style={hidden} />
+      <Handle id="stack" type="source" position={Position.Bottom} style={trunkHandle} />
+      <Handle id="in-l" type="target" position={Position.Left} style={{ ...hidden, top: cardSizes.cardH / 2 }} />
       <Handle id="msg-l" type="source" position={Position.Left} style={hidden} />
       <Handle id="msg-l" type="target" position={Position.Left} style={hidden} />
       <Handle id="msg-r" type="source" position={Position.Right} style={hidden} />
@@ -107,10 +110,23 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
         <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? middle(data.label, FarCardChars) : middle(data.label, CardChars)}</span>
         {a.role === 'coordinator' && integrated && <IntegratedBadge state={integrated} className="ml-auto" />}
         {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn(integrated ? '' : 'ml-auto', 'shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
+        {data.fold && !far && (
+          <button
+            type="button"
+            className="nodrag shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`${data.fold.folded ? 'Show' : 'Hide'} ${a.name} workers`}
+            title={data.fold.folded ? 'Show workers' : 'Hide workers'}
+            aria-expanded={!data.fold.folded}
+            onClick={(e) => { e.stopPropagation(); data.fold?.toggle() }}
+          >
+            <ChevronRight className={cn('size-3 transition-transform', !data.fold.folded && 'rotate-90')} />
+          </button>
+        )}
       </div>
       {!far && (
         <div className="mt-1 flex min-w-0 items-center gap-2 pl-3.5 text-[10.5px] leading-tight">
           <StatusPill status={human} tree className={cn('min-w-0', crashed && 'border-destructive/50 bg-destructive/10 text-destructive')} />
+          {data.fold?.folded && <span className="rounded-sm bg-muted px-1 tabular-nums text-muted-foreground" data-testid="workers-badge">{data.fold.count} {data.fold.count === 1 ? 'worker' : 'workers'}</span>}
           <span className="ml-auto shrink-0 tabular-nums text-faint" data-testid="tokens">{tokens}</span>
         </div>
       )}
@@ -173,6 +189,9 @@ function edgeStroke(status: AgentStatus): React.CSSProperties | undefined {
   return undefined
 }
 
+/** Workers and merge agents hang in a column under their coordinator. */
+const isStacked = (a: AgentView, parent: AgentView): boolean => parent.role === 'coordinator' && a.role !== 'coordinator'
+
 const nodeTypes = { agent: AgentNode }
 
 /** A polyline with each interior corner rounded by up to `r` (never past half of either segment). */
@@ -196,7 +215,11 @@ function StepEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: Edge
   const my = (sourceY + targetY) / 2
   return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, my], [targetX, my], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
 }
-const edgeTypes = { step: StepEdge }
+/** Down from the parent's trunk, then right into the stacked card: a file-tree elbow. */
+function ElbowEdge({ sourceX, sourceY, targetX, targetY, style, markerEnd }: EdgeProps): React.JSX.Element {
+  return <BaseEdge path={roundedPath([[sourceX, sourceY], [sourceX, targetY], [targetX, targetY]])} style={style} markerEnd={markerEnd} />
+}
+const edgeTypes = { step: StepEdge, elbow: ElbowEdge }
 
 const FitPad = 12
 /** Lowest zoom the fit goes to, so a wide tree lands whole in the pane (ReactFlow's own floor is 0.3). */
@@ -380,13 +403,26 @@ function ZoomControls({ legend, bottom }: { legend: boolean; bottom: number }): 
 /** The mission's tree: the coordinator, with its workers (and a merge agent while one runs) under it. With
  *  `showMessages`, the latest messages between agents are drawn as dashed edges (red when
  *  Claude Code said "not sent"). */
-function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
+function MissionTreeView({ agents: allAgents, feed, selected, onSelect, showMessages }: {
   agents: AgentView[]
   feed: FeedEntry[]
   selected: string | null
   onSelect: (terminalId: string) => void
   showMessages: boolean
 }): React.JSX.Element {
+  const [folded, setFolded] = useState<Set<string>>(new Set())
+  // A coordinator's workers stack in a column under it; a folded one hides them and counts them.
+  const { agents, hiddenUnder } = useMemo(() => {
+    const byName = new Map(allAgents.map((a) => [a.name, a]))
+    const hiddenUnder = new Map<string, number>()
+    const agents = allAgents.filter((a) => {
+      const p = a.parent ? byName.get(a.parent) : undefined
+      if (!p || !isStacked(a, p) || !folded.has(p.name)) return true
+      hiddenUnder.set(p.name, (hiddenUnder.get(p.name) ?? 0) + 1)
+      return false
+    })
+    return { agents, hiddenUnder }
+  }, [allAgents, folded])
   const [picked, setPicked] = useState<AgentStatus | null>(null)
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -436,7 +472,17 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
   const { nodes, edges, shape } = useMemo(() => {
     const byName = new Map(agents.map((a) => [a.name, a]))
     const parentOf = (a: AgentView): string | null => (a.parent && byName.has(a.parent) ? a.parent : null)
-    const placed = new Map(layoutTree(agents.map((a) => ({ id: a.name, parent: parentOf(a) })), cardSizes.cardW + cardSizes.gapX, cardSizes.cardH + cardSizes.gapY).map((p) => [p.id, p]))
+    const stackedOf = (a: AgentView): AgentView | undefined => { const p = parentOf(a); const pa = p ? byName.get(p) : undefined; return pa && isStacked(a, pa) ? pa : undefined }
+    const placed = new Map(layoutTree(agents.filter((a) => !stackedOf(a)).map((a) => ({ id: a.name, parent: parentOf(a) })), cardSizes.cardW + cardSizes.gapX, cardSizes.cardH + cardSizes.gapY).map((p) => [p.id, p]))
+    const colY = new Map<string, number>()
+    for (const a of agents) {
+      const pa = stackedOf(a)
+      const pp = pa && placed.get(pa.name)
+      if (!pa || !pp) continue
+      const y = colY.get(pa.name) ?? pp.y + cardSizes.cardH + cardSizes.stackTop
+      colY.set(pa.name, y + cardSizes.cardH + cardSizes.rowGap)
+      placed.set(a.name, { id: a.name, x: pp.x + cardSizes.indent, y, depth: pp.depth + 1 })
+    }
     const lastLineOf = new Map<string, string>()
     for (const f of feed) if (f.text) lastLineOf.set(f.from, f.text)
     // Roving tab stop: the focused node, else the selected agent, else the coordinator.
@@ -449,7 +495,7 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
         id: a.name,
         type: 'agent',
         position: { x: p?.x ?? 0, y: p?.y ?? 0 },
-        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, label: a.name },
+        data: { kind: 'agent', agent: a, selected: a.terminalId === selected, parent: parentOf(a), lastLine: lastLineOf.get(a.name) ?? null, dim: !!filter && a.status !== filter, hit: !!filter && a.status === filter, tab: a.name === tabStop, level: (p?.depth ?? 0) + 1, label: a.name, fold: a.role === 'coordinator' && (hiddenUnder.has(a.name) || allAgents.some((k) => k.parent === a.name && isStacked(k, a))) ? { folded: folded.has(a.name), count: hiddenUnder.get(a.name) ?? 0, toggle: () => setFolded((s) => { const n = new Set(s); if (!n.delete(a.name)) n.add(a.name); return n }) } : null },
         // Fixed size: no node waits on a measurement to be shown.
         width: cardSizes.cardW,
         height: cardSizes.cardH,
@@ -459,7 +505,7 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
     })
     const edges: Edge[] = agents.flatMap((a): Edge[] => {
       const parent = parentOf(a)
-      return parent ? [{ id: `tree:${parent}>${a.name}`, source: parent, target: a.name, sourceHandle: 'out', targetHandle: 'in', type: 'step', animated: a.status === 'working', style: edgeStroke(a.status) }] : []
+      return parent ? [{ id: `tree:${parent}>${a.name}`, source: parent, target: a.name, ...(stackedOf(a) ? { sourceHandle: 'stack', targetHandle: 'in-l', type: 'elbow' } : { sourceHandle: 'out', targetHandle: 'in', type: 'step' }), animated: a.status === 'working', style: edgeStroke(a.status) }] : []
     })
     if (showMessages) {
       const seen = new Set<string>()
@@ -494,7 +540,7 @@ function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {
       }
     }
     return { nodes, edges, shape: nodes.map((n) => `${n.id}@${n.position.x},${n.position.y}`).join(',') }
-  }, [agents, feed, selected, showMessages, filter, active])
+  }, [agents, allAgents, hiddenUnder, folded, feed, selected, showMessages, filter, active])
 
   // Focus mode: hovered node wins, else the selected one (unless the pane was clicked).
   const selectedName = selected && dismissed !== selected ? agents.find((a) => a.terminalId === selected)?.name ?? null : null
