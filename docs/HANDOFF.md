@@ -1,6 +1,6 @@
 # Handoff — where the build stands
 
-_Updated 2026-11-22._
+_Updated 2026-11-30._
 
 History (how each piece was built, verified and debugged) lives in `docs/history/`. Find it with
 the `mcp__orc__search_history` tool instead of reading the files in full. Team leads never edit
@@ -40,12 +40,8 @@ this file; they write `docs/history/<mission>-<lead>.md` instead.
 
 - No decisions are waiting on the owner (`docs/DECISIONS-PENDING.md`, ADR 0001).
 - UI polish, starting with Mobbin research.
-- `ask_human` answers aren't captured in mission notes.
-- Run app isn't restored after a restart of The ORC.
-- A message from a sub-worker to its parent shows "last instruction: coordinator".
 - Not checked live: leads fanning out to parallel subagents; the records `Read` rule working
-  without a prompt; the e2e folded-chip check. Before the next billed e2e: `smoke.ts` "worker done
-  again" will time out if the coordinator already ran `stop_agent` on that worker.
+  without a prompt; the e2e folded-chip check.
 - Not checked live (loop-and-models): whether `advisorModel` from `--settings` turns the advisor
   on, whether the status-line POST arrives, whether `rate_limits` shows on the owner's plan.
 

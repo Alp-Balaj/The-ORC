@@ -1625,7 +1625,7 @@ export class Missions implements ControlHandlers {
       ...a,
       status: 'starting',
       activity: 'starting',
-      lastInstructionBy: a.role === 'worker' ? 'coordinator' : null,
+      lastInstructionBy: a.role === 'worker' ? (a.parent ?? 'coordinator') : null,
       lastInstructionAt: a.role === 'worker' ? Date.now() : null,
       sessionId: randomUUID(),
       terminalId,
