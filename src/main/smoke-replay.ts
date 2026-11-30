@@ -368,6 +368,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await checkFills('space-b mission with Main selected (band hidden)')
   await openMission(m3)
   await sleep(500)
+  await shot('header-ready-to-integrate')
   // Merge to main screen: diff, gate, Verifier, then the button.
   await js(`document.querySelector('[data-testid=open-merge]')?.click()`)
   // The diff loads from git after the screen opens: wait for it rather than a fixed sleep.
@@ -388,9 +389,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('the Verifier verdict shows', /PASS/.test(await waitText('[data-testid=verifier-status]', /PASS/)))
   await shot('replay-merge-screen')
   await js(`document.querySelector('[data-testid=confirm-merge]')?.click()`)
-  await sleep(300)
-  await shot('header-ready-to-merge')
-  check('the Integrate puts the mission on the ORC branch', /On the ORC branch|Integrated into/.test(await waitText('[data-testid=merge-result]', /ORC branch|orc-integration/)) && !!view(m3).integrated)
+  check('Integrate puts the mission on the ORC branch', /On the ORC branch|Integrated into/.test(await waitText('[data-testid=merge-result]', /ORC branch|orc-integration/)) && !!view(m3).integrated)
   // Merge to main: the whole ORC branch, from the header.
   await js(`document.querySelector('[data-testid=open-main-merge]')?.click()`)
   let orcFiles = ''
