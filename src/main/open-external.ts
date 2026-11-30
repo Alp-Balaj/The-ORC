@@ -8,11 +8,16 @@ export function openExternal(raw: string): void {
   let url: URL
   try { url = new URL(String(raw)) } catch { console.warn('[open-external] dropped invalid url'); return }
   if (!ALLOWED.has(url.protocol)) { console.warn(`[open-external] dropped ${url.protocol} url`); return }
-  shell.openExternal(url.href).catch((err) => {
-    console.warn('[open-external] openExternal failed:', err)
-    if (process.platform !== 'linux') return
-    try { spawn('xdg-open', [url.href], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref() } catch { /* ignore */ }
-  })
+  const viaElectron = (): void => {
+    shell.openExternal(url.href).catch((err) => console.warn('[open-external] openExternal failed:', err))
+  }
+  if (process.platform !== 'linux') { viaElectron(); return }
+  // On Linux shell.openExternal can resolve without opening anything, so call xdg-open directly first.
+  try {
+    const child = spawn('xdg-open', [url.href], { detached: true, stdio: 'ignore' })
+    child.on('error', (err) => { console.warn('[open-external] xdg-open failed:', err); viaElectron() })
+    child.unref()
+  } catch { viaElectron() }
 }
 
 /** Keep every link click from navigating or spawning windows; send it to the system browser. */
