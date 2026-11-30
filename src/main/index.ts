@@ -310,24 +310,6 @@ const control = new ControlServer({
     if (!mainByTerminal(c)) return 'missions_summary: refused. Only a repo\'s main session reads the summary.'
     return `${missionsSummary(missions.views())}\n\n${await orphansNow()}`
   },
-  runApp: async (c, name) => {
-    const main = mainByTerminal(c)
-    if (!main) return 'run_app: refused. Only a repo\'s main session runs the app.'
-    const m = missions.views().find((v) => v.name === name && v.repoPath === main.repoPath)
-    if (!m) return `run_app: no mission "${name}" in ${main.repoPath}. Call list_missions for the names.`
-    const ok = await mainConfirms.requestConfirm({
-      tool: 'run_app',
-      title: `Run app for ${name}?`,
-      detail: ['Builds the mission\'s integration and starts a separate copy of the app with its own data folder', 'Your live app is not touched']
-    })
-    if (!ok) return 'cancelled by human'
-    try {
-      await runApp(m.id)
-      return `Started the app for mission "${name}" (same as the Run app button). It runs in a separate copy; the human sees it in the app.`
-    } catch (err) {
-      return `run_app: ${err instanceof Error ? err.message : String(err)}`
-    }
-  },
   stopMission: async (c, name) => {
     const main = mainByTerminal(c)
     if (!main) return 'stop_mission: refused. Only a repo\'s main session stops missions.'
@@ -557,6 +539,17 @@ ipcMain.handle('app:restore-dismiss', () => {
   appRunner.clearSaved()
 })
 ipcMain.handle('app:run', (_e, id: string) => runApp(id))
+ipcMain.handle('app:orc-exists', (_e, repo: string) => existsSync(missionGit.orcPath(repo)))
+/** Run app for a repo's ORC branch (orc-integration): same runner and data folder rules as a mission's. */
+ipcMain.handle('app:run-orc', async (_e, repo: string) => {
+  const main = missions.views().find((v) => v.repoPath === repo)?.mainBranch ?? 'main'
+  if (!existsSync(missionGit.orcPath(repo))) throw new Error('no ORC branch yet: integrate a mission first')
+  const command = spaces.runCommand(repo)
+  if (!command) throw new Error(`no run command for ${repo.split(/[\/]/).pop()}: set one in the space settings (the gear next to the space)`)
+  const cwd = await missionGit.ensureOrcBranch(repo, main)
+  await appRunner.run(`orc:${repo}`, 'orc-integration', cwd, command)
+  pendingAppRestore = null
+})
 async function runApp(id: string): Promise<void> {
   const m = missions.views().find((x) => x.id === id)
   if (!m) throw new Error('no such mission')
