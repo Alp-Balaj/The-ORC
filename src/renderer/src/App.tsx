@@ -22,7 +22,7 @@ import { HeaderSettingsMenu } from './components/HeaderSettingsMenu'
 import { OrcMark } from './components/OrcMark'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
-import { ButtonGroup } from './components/ui/button-group'
+import { HeaderOverflowMenu } from './components/HeaderOverflowMenu'
 import { focusActiveTerminal, TerminalView } from './TerminalView'
 import { getMissionSort, sortMissions } from './lib/missionSort'
 import { emitShortcut,installGlobalShortcuts, onShortcut, withHint, type ShortcutId } from './lib/shortcuts'
@@ -650,69 +650,29 @@ export function App(): React.JSX.Element {
               </button>
             )}
             {(working > 0 || doneCount > 0) && (
-              <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground" data-testid="progress-summary" title="Agents in this mission">
+              <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground max-[1199px]:hidden" data-testid="progress-summary" title="Agents in this mission">
                 {[working > 0 && `${working} working`, doneCount > 0 && `${doneCount} done`].filter(Boolean).join(' · ')}
               </span>
             )}
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              <ButtonGroup className="h-7">
-                {missionApp && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={cn('h-full px-2.5 text-xs', view === 'app' && 'bg-selected text-foreground hover:bg-selected')}
-                      data-testid="open-app"
-                      title="Show the app's terminal"
-                      onClick={() => setView(view === 'app' ? 'terminal' : 'app')}
-                    >
-                      <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />
-                      App
-                    </Button>
-                    <span className="h-3.5 w-px bg-border" />
-                  </>
-                )}
-                {missionApp?.status === 'running' ? (
-                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy} data-testid="stop-app" title="End the app and everything it started" onClick={stopApp}>
-                    <Square /> {appBusy ? 'Stopping…' : 'Stop app'}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="ghost" className="h-full px-2.5 text-xs" disabled={appBusy || !!mission.mergedToMain || !space?.runCommand} data-testid="run-app" title={mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle} onClick={runApp}>
-                    <MonitorPlay /> {appBusy ? 'Starting…' : 'Run app'}
-                  </Button>
-                )}
-              </ButtonGroup>
-              <span className="h-5 w-px bg-border" />
-              <div className="flex items-center gap-0.5">
-                {mission.paused ? (
-                  <Button size="sm" variant="ghost" className="text-xs" onClick={() => void window.orc.resumeMission(mission.id)} data-testid="resume-mission" title="Release held merges and messages">
-                    <Play /> Resume
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-xs"
-                    disabled={mission.state !== 'running'}
-                    onClick={() => void window.orc.pauseMission(mission.id)}
-                    data-testid="pause-mission"
-                    title="Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent."
-                  >
-                    <Pause /> Pause
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost-destructive"
-                  className="text-xs"
-                  disabled={mission.state === 'stopped'}
-                  data-testid="stop-mission"
-                  onClick={() => void window.orc.stopMission(mission.id)}
-                  title="End every session in this mission. Worktrees are kept."
-                >
-                  <Square /> Stop
+            <div className="flex shrink-0 items-center gap-2">
+              {mission.paused ? (
+                <Button size="icon-sm" variant="ghost" className="text-muted-foreground" onClick={() => void window.orc.resumeMission(mission.id)} data-testid="resume-mission" aria-label="Resume mission" title="Release held merges and messages">
+                  <Play />
                 </Button>
-              </div>
+              ) : (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="text-muted-foreground"
+                  disabled={mission.state !== 'running'}
+                  onClick={() => void window.orc.pauseMission(mission.id)}
+                  data-testid="pause-mission"
+                  aria-label="Pause mission"
+                  title="Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent."
+                >
+                  <Pause />
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant={ready ? 'default' : 'outline'}
@@ -732,8 +692,17 @@ export function App(): React.JSX.Element {
                 data-testid="open-main-merge"
                 title={onOrc ? withHint(`Merge the ORC branch (${onOrc} integrated mission${onOrc === 1 ? '' : 's'}) into ${mission.mainBranch}`, 'mergeScreen') : 'No mission integrated into the ORC branch yet'}
               >
-                <GitMerge /> Merge to main{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
+                <GitMerge /> <span className="max-[1199px]:hidden">Merge to main</span>{onOrc > 0 && <span className="rounded-sm bg-primary-foreground/20 px-1 font-mono tabular-nums text-xs" data-testid="orc-count">{onOrc}</span>}
               </Button>
+              <HeaderOverflowMenu
+                items={[
+                  ...(missionApp ? [{ testId: 'open-app', label: 'Show app terminal', icon: <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />, title: "Show the app's terminal", active: view === 'app', onSelect: () => setView(view === 'app' ? 'terminal' : 'app') }] : []),
+                  missionApp?.status === 'running'
+                    ? { testId: 'stop-app', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }
+                    : { testId: 'run-app', label: appBusy ? 'Starting…' : 'Run app', icon: <MonitorPlay />, title: mission.mergedToMain ? 'Merged to main: run the app from your own checkout' : runTitle, disabled: appBusy || !!mission.mergedToMain || !space?.runCommand, onSelect: () => runApp() },
+                  { testId: 'stop-mission', label: 'Stop mission', icon: <Square />, title: 'End every session in this mission. Worktrees are kept.', disabled: mission.state === 'stopped', destructive: true, onSelect: () => void window.orc.stopMission(mission.id) }
+                ]}
+              />
             </div>
           </>
         ) : (
@@ -750,7 +719,11 @@ export function App(): React.JSX.Element {
             title={waitingList[0] ? `Open ${waitingList[0].agent} in ${waitingList[0].missionName}` : 'No lead is waiting on you'}
             onClick={() => waitingList[0] && jumpToAgent(waitingList[0].terminalId)}
           >
-            {waitingList.length > 0 ? <><span className="size-1.5 rounded-full bg-needs" />{waitingList.length} waiting on you</> : 'Nothing waiting on you'}
+            {waitingList.length > 0 ? (
+              <><span className="size-1.5 rounded-full bg-needs" />{waitingList.length} waiting on you</>
+            ) : (
+              <><span className="size-1.5 rounded-full bg-faint" /><span className="text-faint max-[1199px]:hidden">Nothing waiting on you</span></>
+            )}
           </Button>
         </div>
         <PlanUsageHeader warnAt={warnAt} warnOnly className="max-[1099px]:hidden" />

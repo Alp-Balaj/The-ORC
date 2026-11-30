@@ -270,7 +270,7 @@ export async function runSmoke(dir: string, d: SmokeDeps): Promise<boolean> {
       check('a banner says which missions were resumed', /Resumed 1 mission after restart/.test(resumedBanner) && !!m && resumedBanner.includes(m.name), resumedBanner)
       await shot('recovered')
     } else if (scenario === 'replay') {
-      await runReplay({ js, shot, check, log, sleep, missions: d.missions, sandbox: Sandbox, transcriptFixture: join(d.appPath, 'tests', 'fixtures', 'transcript-worker.jsonl') })
+      await runReplay({ js, shot, check, log, sleep, win: d.win, missions: d.missions, sandbox: Sandbox, transcriptFixture: join(d.appPath, 'tests', 'fixtures', 'transcript-worker.jsonl') })
     } else if (repo) {
       const name = prompt ? `smoke-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}` : 'smoke'
       // Through the renderer's preload API, so the IPC path the UI uses is covered too.

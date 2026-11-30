@@ -1,4 +1,4 @@
-import { clipboard } from 'electron'
+import { clipboard, type BrowserWindow } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ export interface ReplayCtx {
   check: (name: string, ok: boolean, detail?: string) => void
   log: (event: string) => void
   sleep: (ms: number) => Promise<void>
+  win: BrowserWindow
   missions: Missions
   sandbox: string
   transcriptFixture: string
@@ -30,9 +31,18 @@ export function fakeLauncher(args: string[]): { command: string; args: string[] 
 
 export async function runReplay(c: ReplayCtx): Promise<void> {
   const { js, shot, check, log, sleep, missions } = c
+  // The header's overflow menu holds open-app, run-app, stop-app and stop-mission; those items exist only while it is open.
+  const toggleMenu = (): Promise<void> => js(`document.querySelector('[data-testid=mission-menu]')?.click()`)
+  const hasItem = (testid: string): Promise<boolean> => js<boolean>(`!!document.querySelector('[data-testid=${testid}]')`)
+  const viaMenu = async (testid: string): Promise<void> => {
+    if (!(await hasItem(testid))) { await toggleMenu(); await sleep(150) }
+    await js(`document.querySelector('[data-testid=${testid}]')?.click()`)
+    await sleep(150)
+  }
   missions.launcher = fakeLauncher
   await sleep(1500)
   await c.shot('polish-select-a-mission-empty')
+  await c.shot('header-no-mission')
 
   // A second space: a throwaway repo inside the sandbox's own excluded .orc folder.
   const spaceB = join(c.sandbox, '.orc', 'space-b')
@@ -127,6 +137,10 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await openMission(m1)
   await sleep(1200)
   await shot('replay-mission-1')
+  await shot('header-mission')
+  await toggleMenu(); await sleep(200)
+  await shot('header-mission-menu-open')
+  await toggleMenu(); await sleep(200)
   // Queue fixture: three queued tasks in the sandbox space; space-b keeps an empty queue.
   for (const t of ['Add a dark mode toggle to settings', 'Write the onboarding copy for the first-run screen and keep it short enough to fit', 'Fix the flaky upload retry']) await js(`window.orc.queueAdd(${JSON.stringify(c.sandbox)}, ${JSON.stringify(t)}, '')`)
   await sleep(600)
@@ -152,6 +166,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(800)
   await shot('replay-main-selected')
+  await shot('header-main-session')
   await js(`document.querySelector('[data-testid=main-integrate]')?.click()`)
   await sleep(500)
   await shot('replay-main-integrate-picker')
@@ -202,6 +217,18 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=tree-node][data-agent=tests]')?.click()`)
   await sleep(600)
   await shot('replay-waiting')
+  await shot('header-waiting')
+  // Narrow window: the header and the page must not scroll sideways.
+  {
+    const [w, h] = c.win.getContentSize()
+    c.win.setContentSize(1000, h)
+    await sleep(800)
+    await shot('header-narrow')
+    const fit = await js<{ page: boolean; header: boolean; scroll: number; inner: number }>(`(() => { const h = document.querySelector('[data-testid=header]'); return { page: document.documentElement.scrollWidth <= innerWidth, header: !!h && h.scrollWidth <= h.clientWidth, scroll: document.documentElement.scrollWidth, inner: innerWidth } })()`)
+    check('at 1000px wide the page and header do not scroll sideways', fit.page && fit.header, JSON.stringify(fit))
+    c.win.setContentSize(w, h)
+    await sleep(800)
+  }
   const reset = Math.floor(Date.now() / 1000) + 7200
   missions.statusLine?.({ rate_limits: { five_hour: { used_percentage: 42, resets_at: reset }, seven_day: { used_percentage: 83, resets_at: reset + 86400 } } })
   await sleep(2500)
@@ -353,7 +380,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('…and the merged mission is cleared out', m3Gone())
   await openMission(m2)
   await sleep(600)
-  await js(`document.querySelector('[data-testid=stop-mission]')?.click()`)
+  await viaMenu('stop-mission')
   await sleep(1000)
   check('Stop ends the mission', view(m2).state === 'stopped' && view(m2).agents.every((a) => a.status === 'exited'))
   await shot('replay-stopped')
@@ -381,18 +408,18 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   }
   await openMission(m2)
   await sleep(400)
-  await js(`document.querySelector('[data-testid=run-app]')?.click()`)
+  await viaMenu('run-app')
   const out2 = await waitApp(m2)
   check("Run app starts the app from the mission's integration branch", out2.includes(`app from ${view(m2).name}`) && /listening on 47391/.test(out2), out2.slice(-300))
   check('…and shows its terminal', (await count('[data-testid=app-head]')) === 1)
   await openMission(m1)
   await sleep(400)
-  await js(`document.querySelector('[data-testid=run-app]')?.click()`)
+  await viaMenu('run-app')
   const out1 = await waitApp(m1)
   check('Run app in another mission ends the first app and gets its port', /listening on 47391/.test(out1) && !/EADDRINUSE/.test(out1) && (await appState())?.missionId === m1, out1.slice(-300))
   check('…and the mission row shows its app is running', (await count(`[data-testid=mission][data-mission=${JSON.stringify(view(m1).name)}] [data-testid=app-running-marker]`)) === 1 && (await count('[data-testid=app-running-marker]')) === 1)
   await shot('replay-app-running')
-  await js(`document.querySelector('[data-testid=stop-app]')?.click()`)
+  await viaMenu('stop-app')
   for (const end = Date.now() + 10000; Date.now() < end && (await appState())?.status !== 'exited'; await sleep(250));
   check('Stop app ends it', (await appState())?.status === 'exited')
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
@@ -435,7 +462,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`[...document.querySelectorAll('[data-testid=new-mission-form] button')].find((b) => /Cancel/.test(b.textContent))?.click()`)
   await openMission(m1)
   await sleep(400)
-  await js(`document.querySelector('[data-testid=stop-mission]')?.click()`)
+  await viaMenu('stop-mission')
   await sleep(1000)
   check('a stopped mission still shows its exited workers in the tree', (await count('[data-testid=tree-node][data-agent=post-api]')) === 1)
   await js(`window.orc.dismissAgent(${JSON.stringify(m1)}, 'post-api')`)
@@ -506,15 +533,21 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(300)
   const realEnsure = missions.ensureIntegration.bind(missions)
   missions.ensureIntegration = async () => { throw new Error('git worktree add failed: fatal: a branch named integration/x is already checked out at /some/very/long/path/to/another/worktree/that/should/wrap/inside/the/error/box') }
-  await click('[data-testid=run-app]')
+  await viaMenu('run-app')
   await sleep(1500)
   await shot('polish-run-app-failed')
   missions.ensureIntegration = async (id: string) => { await sleep(4000); return realEnsure(id) }
-  await click('[data-testid=run-app]')
+  await viaMenu('run-app')
   await sleep(1500)
   await shot('polish-run-app-starting')
-  for (let i = 0; i < 30 && (await count('[data-testid=stop-app]')) === 0; i++) await sleep(300)
-  await click('[data-testid=stop-app]'); await sleep(1500)
+  // Poll with the menu open; close it again between polls if stop-app is not there yet.
+  for (let i = 0; i < 30; i++) {
+    if (await hasItem('stop-app')) break
+    await toggleMenu(); await sleep(150)
+    if (await hasItem('stop-app')) break
+    await toggleMenu(); await sleep(300)
+  }
+  await viaMenu('stop-app'); await sleep(1500)
   missions.ensureIntegration = realEnsure
   await js(`window.orc.updateSpace(${JSON.stringify(c.sandbox)}, { runCommand: null })`)
   // Ended lead session: the stopped mission's worker, selected.
