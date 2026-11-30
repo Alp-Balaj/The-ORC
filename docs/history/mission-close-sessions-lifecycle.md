@@ -10,3 +10,6 @@
 ## Not done
 - Missions stopped/merged before this change have no `## Outcome` section ("no outcome recorded").
 - Not exercised end to end (billed/UI); only typecheck + unit tests.
+
+## run_app (follow-up)
+Main-only `run_app(name)`: confirm dialog (button "Run app"), then calls index.ts `runApp(id)`, the same function the UI's `app:run` IPC uses (builds the integration, `appRunner.run` starts a separate copy with its own data folder). Errors (no run command, merged mission) come back as text. Cancel returns `cancelled by human`. Prompt and allow list updated. Not launched in tests.

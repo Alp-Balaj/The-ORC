@@ -51,7 +51,7 @@ export function MainConfirmDialog(): React.JSX.Element | null {
         )}
         <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
           <Button variant="outline" size="sm" data-testid="main-confirm-cancel" onClick={() => answer(false)}>Cancel</Button>
-          <Button size="sm" data-testid="main-confirm-ok" autoFocus onClick={() => answer(true)}>{merge ? 'Merge to main' : stop ? 'Stop mission' : 'Push'}</Button>
+          <Button size="sm" data-testid="main-confirm-ok" autoFocus onClick={() => answer(true)}>{merge ? 'Merge to main' : stop ? 'Stop mission' : req.tool === 'run_app' ? 'Run app' : 'Push'}</Button>
         </div>
       </div>
     </div>
