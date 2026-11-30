@@ -21,10 +21,14 @@ export interface HookEvent {
  *  the calling agent, so a request can only ever act as that agent. */
 export interface ControlHandlers {
   agentForToken(token: string): string | null
-  /** Merge agents only: returns the reply for the caller (other callers get a text pointing them to SendMessage). */
+  /** Coordinator only: starts a worker session (own worktree and branch) with `task` as its first prompt. */
+  spawnAgent(caller: string, name: string, task: string): Promise<string>
+  /** Workers and merge agents: returns the reply for the caller (a coordinator is pointed to SendMessage). */
   reportDone(caller: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): string
   askHuman(caller: string, question: string, options?: string[]): void
-  /** Plan check: the coordinator's proposed subagent split (name + task each). */
+  /** Coordinator only: ends a finished worker's session. Returns the reply for the caller. */
+  stopAgent(caller: string, name: string, reason: string | null): string
+  /** Plan check: the coordinator's proposed worker split (name + task each). */
   proposeSplit(caller: string, summary: string, workers: { name: string; task: string }[]): string
   /** Coordinator only: integrate the caller's mission into the repo's ORC branch. */
   integrateMission(caller: string, corrections?: string[]): Promise<string>
@@ -34,7 +38,7 @@ export interface ControlHandlers {
 }
 
 /** The server's full handler set: the mission layer's, plus what index.ts answers itself. */
-export type CallerRole = 'coordinator' | 'merger' | 'main'
+export type CallerRole = 'coordinator' | 'worker' | 'merger' | 'main'
 
 export interface ServerHandlers extends ControlHandlers {
   /** Coordinator only: suggests a change to the global rules file; the human accepts or dismisses it. */
@@ -53,7 +57,7 @@ export interface ServerHandlers extends ControlHandlers {
   mergeToMain(caller: string): Promise<string>
   /** Main session only: pushes a branch (null: the main branch) after the human confirms. */
   pushBranch(caller: string, branch: string | null): Promise<string>
-  /** Main session only: stops a mission's coordinator and its subagents for good, after the human confirms. */
+  /** Main session only: stops a mission's coordinator and workers for good, after the human confirms. */
   stopMission(caller: string, name: string): Promise<string>
   /** Main session only: what is waiting on the human, running and done across all missions. */
   missionsSummary(caller: string): Promise<string> | string
@@ -89,7 +93,8 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 /** Tools each role sees (fewer definitions = fewer tokens per turn). Runtime checks in the
  *  handlers stay as a backstop. A null role (unresolvable caller) gets every tool. */
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
-  coordinator: new Set(['report_done', 'ask_human', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
+  coordinator: new Set(['spawn_agent', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
+  worker: new Set(['report_done', 'ask_human', 'search_history']),
   merger: new Set(['report_done', 'ask_human', 'search_history']),
   main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission', 'merge_to_main', 'push', 'missions_summary', 'stop_mission'])
 }
@@ -103,9 +108,24 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
   ;(server as unknown as { registerTool: unknown }).registerTool = (name: string, ...rest: unknown[]) =>
     !allowed || allowed.has(name) ? registerAll(name, ...rest) : undefined
   server.registerTool(
+    'spawn_agent',
+    {
+      description:
+        'Coordinator only: start a worker (a new Claude Code session you can message, in its own git worktree and branch) with `task` as its first prompt. Returns its session name.',
+      inputSchema: {
+        name: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+          .describe('Kebab-case, unique in mission'),
+        task: z.string().min(1).describe('Self-contained task incl. the files it owns and a "Done means:" list')
+      }
+    },
+    async ({ name, task }) => text(await h.spawnAgent(caller, name, task))
+  )
+  server.registerTool(
     'report_done',
     {
-      description: 'Merge agents only: the conflict resolution is done (The ORC stages and commits it). Coordinators never call this: they SendMessage their report to Main.',
+      description: 'Workers: your task is finished (The ORC commits your worktree and merges it into the mission branch). Merge agents: the conflict resolution is done. Coordinators never call this: they SendMessage their report to Main.',
       inputSchema: {
         summary: z.string().min(1).describe('What changed, few lines'),
         done: z.string().optional().describe('What is finished (defaults to summary)'),
@@ -132,17 +152,29 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
     }
   )
   server.registerTool(
+    'stop_agent',
+    {
+      description:
+        'Coordinator only: end a finished worker\'s session (after its report_done and merge). Worktree/branch kept; it cannot be messaged again. Refused while its work is committing or in conflict.',
+      inputSchema: {
+        name: z.string().min(1).describe('Worker name'),
+        reason: z.string().optional().describe('Why (shown in feed)')
+      }
+    },
+    async ({ name, reason }) => text(h.stopAgent(caller, name, reason ?? null))
+  )
+  server.registerTool(
     'propose_split',
     {
       description:
-        'Coordinator only, plan-check missions: propose the subagent split (the files each one owns) before starting any subagent. Returns "pending"; the human\'s decision arrives as a [The ORC] message. End your turn.',
+        'Coordinator only, plan-check missions: propose the split (the workers and the files each owns) before spawning any worker. Returns "pending"; the human\'s decision arrives as a [The ORC] message. End your turn.',
       inputSchema: {
         summary: z.string().min(1).describe('The approach, one line'),
         workers: z
           .array(z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/), task: z.string().min(1) }))
           .min(1)
           .max(12)
-          .describe('Planned subagents: name + the files and task each owns')
+          .describe('Planned workers: name + the files and task each owns')
       }
     },
     async ({ summary, workers }) => text(h.proposeSplit(caller, summary, workers))

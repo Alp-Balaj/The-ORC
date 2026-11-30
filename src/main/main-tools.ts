@@ -74,6 +74,7 @@ export function missionsSummary(views: MissionView[]): string {
       const line = `${a.sessionName} (${where}): ${a.question ? `asks "${a.question}"` : a.activity || a.status}`
       if (a.status === 'needs-you' || a.question) waiting.push(line)
       else if (a.exitKind === 'crashed') waiting.push(`${a.sessionName} (${where}): crashed${a.exitCode != null ? ` (exit ${a.exitCode})` : ''}`)
+      else if (a.merge === 'conflict') waiting.push(`${a.sessionName} (${where}): conflicts with merged work`)
       else if (a.status === 'working' || a.status === 'starting') running.push(line)
       else if (a.status === 'exited') continue
       else if (a.role === 'coordinator' || !a.doneSummary) running.push(line)

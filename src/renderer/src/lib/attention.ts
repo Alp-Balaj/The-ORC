@@ -19,8 +19,8 @@ export const tierGlow: Partial<Record<Tier, string>> = {
   needs: 'shadow-[0_0_0_3px] shadow-needs/20'
 }
 
-/** Red: a crashed session. */
-export const isError = (a: AgentView): boolean => a.exitKind === 'crashed' && !a.dismissed
+/** Red: a merge conflict or a crashed session. */
+export const isError = (a: AgentView): boolean => a.merge === 'conflict' || (a.exitKind === 'crashed' && !a.dismissed)
 
 export function agentTier(a: AgentView): Tier | null {
   if (isError(a)) return 'error'
@@ -55,12 +55,12 @@ export function missionAttention(m: MissionView): MissionAttention {
   const asking = agents.find((a, i) => tiers[i] === 'needs' && a.question)
   const question = asking
     ? `${asking.name}: ${asking.question}`
-    : splitPending ? `Plan check: approve the proposed split (${m.split!.workers.length} subagents)`
+    : splitPending ? `Plan check: approve the proposed split (${m.split!.workers.length} workers)`
     : reviewPending ? 'Review the mission diff before it is integrated'
     : null
   const tier = errors > 0 ? 'error' : needs > 0 ? 'needs' : ready > 0 ? 'ready' : tiers.includes('working') ? 'working' : tiers.length > 0 ? 'done' : null
   const parts = [
-    errors > 0 && plural(errors, 'agent crashed', 'agents crashed'),
+    errors > 0 && plural(errors, 'agent in error (conflict or crash)', 'agents in error (conflict or crash)'),
     needs > 0 && `${needs} need${needs === 1 ? 's' : ''} you`,
     ready > 0 && 'ready to integrate'
   ].filter(Boolean)

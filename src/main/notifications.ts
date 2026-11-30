@@ -4,7 +4,7 @@ import type { AgentView, MissionView } from '../shared/types.ts'
  *  `Notifier` adds focus/selection suppression, coalescing and the badge, and talks to Electron
  *  only through `NotifierDeps`, so it runs without a display (smoke mode passes no-op deps). */
 
-export type NoticeKind = 'needs-you' | 'review' | 'done' | 'mission-done' | 'exited'
+export type NoticeKind = 'needs-you' | 'review' | 'conflict' | 'done' | 'mission-done' | 'exited' | 'stuck'
 
 export interface Notice {
   kind: NoticeKind
@@ -16,11 +16,11 @@ export interface Notice {
 }
 
 /** Lower sorts first: what needs the owner most. */
-const Priority: Record<NoticeKind, number> = { 'needs-you': 0, review: 1, exited: 2, 'mission-done': 3, done: 4 }
+const Priority: Record<NoticeKind, number> = { 'needs-you': 0, review: 1, conflict: 1, stuck: 1, exited: 2, 'mission-done': 3, done: 4 }
 
 /** What the previous snapshot remembered about each agent / mission. */
 export interface Snapshot {
-  agents: Map<string, { status: AgentView['status'] }>
+  agents: Map<string, { status: AgentView['status']; merge: AgentView['merge']; stuck: boolean }>
   merged: Set<string>
   /** Missions whose diff was waiting for review (checkpointed), by mission id and commit. */
   reviews: Set<string>
@@ -35,7 +35,7 @@ function snapshotOf(missions: MissionView[]): Snapshot {
   for (const m of missions) {
     if (m.mergedToMain) s.merged.add(m.id)
     if (m.review?.status === 'pending') s.reviews.add(`${m.id}@${m.review.commit}`)
-    for (const a of m.agents) s.agents.set(key(m, a), { status: a.status })
+    for (const a of m.agents) s.agents.set(key(m, a), { status: a.status, merge: a.merge, stuck: !!a.stuck })
   }
   return s
 }
@@ -55,7 +55,8 @@ export function diffViews(prev: Snapshot | null, missions: MissionView[], enable
     }
     for (const a of m.agents) {
       // A brand-new agent counts as having just started.
-      const before = prev.agents.get(key(m, a)) ?? { status: 'starting' as const }
+      const before = prev.agents.get(key(m, a)) ?? { status: 'starting' as const, merge: null, stuck: false }
+      const at = `${a.name} · ${m.name}`
       const base = { missionId: m.id, terminalId: a.terminalId }
       if (a.status !== before.status) {
         if (a.status === 'needs-you') {
@@ -63,10 +64,12 @@ export function diffViews(prev: Snapshot | null, missions: MissionView[], enable
           notices.push({ ...base, kind: 'needs-you', title: m.name, body: `${a.name} ${what} · ${m.name}${a.question ? `\n${a.question.slice(0, 120)}` : ''}` })
         } else if (a.status === 'exited' && !a.shutDown && m.state === 'running' && !m.paused && before.status !== 'exited') {
           notices.push({ ...base, kind: 'exited', title: m.name, body: `${a.name} exited unexpectedly · ${m.name}` })
-        } else if (a.status === 'done' && a.role === 'merger') {
+        } else if (a.status === 'done' && a.role === 'worker') {
           notices.push({ ...base, kind: 'done', title: m.name, body: `${a.name} reported done · ${m.name}${a.doneSummary ? `\n${a.doneSummary.slice(0, 120)}` : ''}` })
         }
       }
+      if (a.stuck && !before.stuck) notices.push({ ...base, kind: 'stuck', title: m.name, body: `${at}: ${a.stuck.reason}` })
+      if (a.merge !== before.merge && a.merge === 'conflict') notices.push({ ...base, kind: 'conflict', title: m.name, body: `${at}: merge conflict in ${a.conflictFiles.length || 'some'} file(s)` })
     }
     if (m.review?.status === 'pending' && !prev.reviews.has(`${m.id}@${m.review.commit}`)) {
       notices.push({ missionId: m.id, terminalId: coordinator, kind: 'review', title: m.name, body: `${m.name}: the mission diff waits for your review` })

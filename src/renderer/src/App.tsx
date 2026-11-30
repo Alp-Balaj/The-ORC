@@ -227,14 +227,14 @@ export function App(): React.JSX.Element {
   const shown = useMemo(() => (mission ? shownAgents(mission) : []), [mission])
   // The main session's graph: it at the top, every mission's coordinator under it (live: missions push).
   const mainGraph = useMemo<AgentView[]>(() => {
-    const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, branch: null, cwd: '' }
+    const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'merge' | 'conflictFiles' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, merge: null, conflictFiles: [], branch: null, cwd: '' }
     const root: AgentView = { ...blank, name: 'main', sessionName: main?.sessionName ?? 'orc-main', role: 'coordinator', parent: null, status: !main || main.status === 'off' ? 'exited' : main.status, inTurn: false, activity: main?.activity ?? '', sessionId: '', terminalId: mainTid, startedAt: 0 }
-    // Each mission's coordinator under main, its shown merge agent (while it runs) under the coordinator.
+    // Each mission's coordinator under main, and under a running mission's coordinator its shown workers (and merge agent).
     // Keyed by sessionName: short agent names repeat across missions.
     const coords = missions.filter((m) => m.repoPath === mainRoot).flatMap((m) => {
       const coord = m.agents.find((a) => a.role === 'coordinator')
       const tops = m.agents.filter((a) => a.role === 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: 'main' }))
-      const others = coord ? shownAgents(m).filter((a) => a.role !== 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: coord.sessionName })) : []
+      const others = coord && m.state === 'running' ? shownAgents(m).filter((a) => a.role !== 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: coord.sessionName })) : []
       return [...tops, ...others]
     })
     return [root, ...coords]
@@ -591,7 +591,7 @@ export function App(): React.JSX.Element {
                     variant="outline"
                     size="xs"
                     data-testid="restart-mission"
-                    title="Bring back every session Stop ended, each with its conversation (claude --resume). "
+                    title="Bring back every session Stop ended, each with its conversation (claude --resume). Workers shut down on their own stay down."
                     onClick={() => void window.orc.restartMission(mission.id)}
                   >
                     <RotateCcw /> Restart
@@ -879,11 +879,11 @@ export function App(): React.JSX.Element {
           {mainSelected ? (
             mainGraph.length > 1
               ? <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} />
-              : <div className="p-4 text-xs text-muted-foreground" data-testid="main-tree-empty">No missions in this repo yet. Start one, and its coordinator appears here.</div>
+              : <div className="p-4 text-xs text-muted-foreground" data-testid="main-tree-empty">No missions in this repo yet. Start one, and its coordinator and workers appear here.</div>
           ) : mission && !dashRoot ? (
             <MissionTree agents={shown} feed={mission.feed} selected={agent?.terminalId ?? null} onSelect={selectAgent} showMessages={showMessages} />
           ) : (
-            <div className="p-4 text-xs text-muted-foreground">A node appears when a mission starts.</div>
+            <div className="p-4 text-xs text-muted-foreground">A node appears whenever the coordinator spawns a worker.</div>
           )}
           </IntegratedByCoordinator.Provider>
         </div>

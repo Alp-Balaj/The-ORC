@@ -1,9 +1,9 @@
 import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { DefaultRoleModels, ModelRoles, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
+import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
-import { claudeArgs, coordinatorPrompt, ownerStatusLine, orcMergerPrompt, sessionEnv } from './claude-launch.ts'
+import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
 import type { ControlHandlers, HookEvent } from './control-server.ts'
 import * as gitOps from './git-worktrees.ts'
 import type { TerminalHost } from './terminals.ts'
@@ -14,6 +14,10 @@ import { appendRecord, correctionsBody, pastRecords, recordOutcome, recordPath, 
 
 /** Silence (no hook at all) after which a background-subagent counter is considered stale and reset. */
 const WAITING_STALE_MS = 15 * 60_000
+
+/** Minutes before the stuck detector flags a worker idle without a report / waiting on the human. */
+const StuckIdleMin = 10
+const StuckWaitingMin = 20
 
 interface Agent extends AgentView {
   token: string
@@ -34,13 +38,13 @@ interface Agent extends AgentView {
   /** The claude process, for orphan checks after a crash. */
   pid: number | null
   turnIdlePolls?: number
-  /** Last hook event, prompt, delivered message or human input. */
+  /** Last hook event, prompt, delivered message or human input: for the idle auto-stop. */
   lastActivityAt: number
   /** Last time the human typed to it. */
   lastHumanAt: number | null
   /** An ask_human question waiting for the human's answer (their next prompt to it). */
   pendingQuestion: string | null
-  /** Set on a merge agent: the ORC-branch merge it resolves (its key). */
+  /** Set on a merge agent: the worker whose conflicted merge it resolves, or OrcMergeKey. */
   mergerFor?: string
 }
 
@@ -49,8 +53,8 @@ export interface SavedState {
   savedAt: number
   /** Fields missing from older saves: models/mainBranch/queueItemId (before 2026-11-22 `model` held
    *  the one model), branch/worktree (before the mission worktree: integration/<name> and its
-   *  _integration worktree), review (before checkpoints). Workers and leads are dropped on load. */
-  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review'> & {
+   *  _integration worktree), review (before checkpoints), held (before the mission worktree). */
+  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review' | 'held'> & {
     readyHold?: Mission['readyHold']
     integrated?: Mission['integrated']
     integrations?: Mission['integrations']
@@ -62,19 +66,22 @@ export interface SavedState {
     branch?: string
     worktree?: string
     review?: Mission['review']
-    merged?: string[]
     held?: string[]
     agents: (AgentView & { transcriptPath: string | null; pid: number | null; notes: string[]; pendingQuestion?: string | null })[] })[]
 }
 
 /** The ORC-branch merge agent in flight for one mission. */
 interface MergerState {
+  /** The worker whose merge it is (OrcMergeKey for the ORC-branch merge). */
+  worker: string
   agent: string
   files: string[]
   attempts: number
+  /** Workers whose conflict overlaps `files`: retried once this merge lands or fails. */
+  queue: string[]
   /** How many times this merge raced another landing and restarted. */
   tries: number
-  /** Resolves the pending integrate() result. */
+  /** ORC-branch merges only: resolves the pending integrate() result. */
   onDone?: (r: IntegrateOutcome) => void
   integrationCommit?: string | null
 }
@@ -97,7 +104,9 @@ interface Mission {
   feed: FeedEntry[]
   gating: Gating
   split: SplitView | null
-  /** The mission's own branch and worktree (the coordinator's cwd). */
+  /** Workers merged into the mission branch, in order. */
+  merged: string[]
+  /** The mission's own branch and worktree. Workers merge into it; the coordinator's cwd. */
   branch: string
   worktree: string
   /** Latest app-made commit on the mission branch. */
@@ -120,15 +129,17 @@ interface Mission {
   brief: string | null
   /** Pause mission: no spawns, merges or deliveries; mid-turn agents were sent Esc. */
   paused: boolean
+  /** Merges held while paused (agent names). */
+  held: string[]
   /** Its record note has been started (brief written). */
   recorded?: boolean
 }
 
 /** A mission saved before the history existed: its one integration is the only entry. */
-function migratedEntry(i: IntegratedView, gate: Mission['gate'], verifier: Mission['verifier'], inMain: boolean): IntegrationEntry {
+function migratedEntry(i: IntegratedView, merged: string[], gate: Mission['gate'], verifier: Mission['verifier'], inMain: boolean): IntegrationEntry {
   const verdict = verifier?.status === 'done' ? /VERDICT:\s*(\w+)/.exec(verifier.report)?.[1]?.toUpperCase() ?? null : null
   return {
-    n: 1, commit: i.commit, at: i.at, integrationCommit: i.integrationCommit,
+    n: 1, commit: i.commit, at: i.at, integrationCommit: i.integrationCommit, leads: [...merged], branches: [],
     gate: gate && !gate.running ? { ok: gate.ok, command: gate.command } : null,
     verifier: verifier && verifier.status !== 'running' ? { status: verifier.status, verdict } : null,
     summary: 'Integration recorded before the history existed.', stats: null, inMain, diffError: null
@@ -184,9 +195,9 @@ export function isSystemPrompt(prompt: string | undefined): boolean {
 export type Launcher = (args: string[]) => { command: string; args: string[] }
 
 /** Owns missions and their sessions: launches them, maps tokens to agents, turns hook events
- *  into status and a feed, and counts tokens. Each mission has one coordinator, which runs its
- *  own Claude Code subagents in the mission worktree; the only other session is the short-lived
- *  merge agent that resolves a conflict with the ORC branch. */
+ *  into status and a feed, and counts tokens. Each mission has one coordinator, which spawns
+ *  worker sessions (each in its own worktree and branch, merged into the mission branch); the
+ *  short-lived merge agents resolve conflicts. */
 export class Missions implements ControlHandlers {
   private readonly missions = new Map<string, Mission>()
   private readonly byToken = new Map<string, Agent>()
@@ -196,11 +207,13 @@ export class Missions implements ControlHandlers {
   private emitTimer: ReturnType<typeof setTimeout> | null = null
   /** The last views sent to the renderer, serialized: an identical update is not sent again. */
   private lastViews = ''
+  /** Most agents one mission may have, coordinator included (M4 makes this per space). */
+  maxAgentsPerMission = 8
   /** How a session is started. Tests swap in a fake command. */
   launcher: Launcher = (args) => ({ command: 'claude', args })
   /** Git operations. Tests swap in fakes. */
-  git: Pick<typeof gitOps, 'branchesUnder' | 'currentBranch' | 'repoRoot'> &
-    Pick<typeof missionGit, 'commitAll' | 'ensureMissionWorktree' | 'branchExists' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'diffIntegration' | 'isOnBranch' | 'cleanupMission' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge' | 'discardMerge'> = { ...gitOps, ...missionGit }
+  git: Pick<typeof gitOps, 'addWorktree' | 'branchesUnder' | 'currentBranch' | 'repoRoot'> &
+    Pick<typeof missionGit, 'commitAll' | 'ensureMissionWorktree' | 'mergeIntoMission' | 'branchDiff' | 'prepareConflict' | 'startConflictMerge' | 'landMerge' | 'concludeMerge' | 'branchExists' | 'runGate' | 'combinedDiff' | 'ensureOrcBranch' | 'integrateIntoOrc' | 'mergeOrcToMain' | 'orcDiff' | 'diffIntegration' | 'isOnBranch' | 'cleanupMission' | 'startOrcConflictMerge' | 'commitOrcMerge' | 'landOrcMerge' | 'discardMerge'> = { ...gitOps, ...missionGit }
 
   private readonly terminals: TerminalHost
   private readonly changed: (missions: MissionView[]) => void
@@ -208,6 +221,53 @@ export class Missions implements ControlHandlers {
   constructor(terminals: TerminalHost, changed: (missions: MissionView[]) => void) {
     this.terminals = terminals
     this.changed = changed
+    setInterval(() => { this.checkIdleStops(); this.checkStuck() }, 60_000).unref?.()
+  }
+
+  /** Minutes a finished, merged worker may sit idle before The ORC stops it (0 = never).
+   *  index.ts wires this to Spaces. */
+  idleStopMinutesFor: (repo: string) => number = () => 0
+
+  /** Stops workers whose work is reported and merged and that have sat idle for the space's
+   *  idle-stop minutes, the way stop_agent does. Never the coordinator. */
+  checkIdleStops(now = Date.now()): void {
+    for (const m of this.missions.values()) {
+      if (m.state !== 'running' || m.paused) continue
+      const minutes = this.idleStopMinutesFor(m.repoPath)
+      if (!(minutes > 0)) continue
+      const window = minutes * 60_000
+      for (const a of m.agents.values()) {
+        if (a.role !== 'worker' || a.shutDown || a.status !== 'done' || a.inTurn) continue
+        if (a.merge !== 'merged' && a.merge !== 'nothing') continue
+        if (now - a.lastActivityAt < window) continue
+        if (a.lastHumanAt !== null && now - a.lastHumanAt < window) continue
+        this.endAgent(m, a, 'orc', `stopped: idle ${minutes} min after its work was merged`)
+      }
+    }
+  }
+
+  /** Flags workers that sit idle without reporting, or wait on the human, for too long. Clears the
+   *  flag as soon as the worker moves. The notifier turns a new flag into a desktop notice. */
+  checkStuck(now = Date.now()): void {
+    let changed = false
+    for (const m of this.missions.values()) {
+      for (const a of m.agents.values()) {
+        let reason: string | null = null
+        const since = a.lastActivityAt
+        if (m.state === 'running' && !m.paused && a.role === 'worker' && !a.shutDown && !a.inTurn) {
+          const mins = Math.floor((now - a.lastActivityAt) / 60_000)
+          if (a.status === 'needs-you' && mins >= StuckWaitingMin) reason = a.question ? `waiting ${mins} min for your answer` : `waiting ${mins} min for your approval`
+          else if (a.status === 'idle' && !a.doneSummary && mins >= StuckIdleMin) reason = `idle ${mins} min without reporting`
+        }
+        if (!reason) {
+          if (a.stuck) { a.stuck = null; changed = true }
+        } else if (a.stuck?.reason.replace(/\d+ min/, '') !== reason.replace(/\d+ min/, '')) {
+          a.stuck = { since, reason }
+          changed = true
+        }
+      }
+    }
+    if (changed) this.emit()
   }
 
   /** Who is calling an MCP tool: its role, space and mission. */
@@ -241,6 +301,7 @@ export class Missions implements ControlHandlers {
         tokens: agents.reduce((n, a) => n + a.tokens, 0),
         gating: m.gating,
         split: m.split,
+        merged: m.merged,
         branch: m.branch,
         worktree: m.worktree,
         integrationCommit: m.integrationCommit,
@@ -296,6 +357,7 @@ export class Missions implements ControlHandlers {
       feed: [],
       gating: req.gating ?? 'none',
       split: null,
+      merged: [],
       branch: ref.branch,
       worktree: ref.path,
       integrationCommit: null,
@@ -308,7 +370,8 @@ export class Missions implements ControlHandlers {
       readyHold: null,
       integrateError: null,
       brief: req.brief?.trim() || null,
-      paused: false
+      paused: false,
+      held: []
     }
     this.missions.set(mission.id, mission)
     const sessionName = `${name}/coordinator`
@@ -366,7 +429,7 @@ export class Missions implements ControlHandlers {
     }
     this.feed(m, { kind: 'stopped', from: 'you', to: null, text: 'Mission stopped. Every session was ended; worktrees are kept.' })
     // A merge agent for the ORC branch died with it: refuse the pending integration.
-    const orc = this.orcMergers.get(id)
+    const orc = this.mergers.get(id)?.get(missionGit.OrcMergeKey)
     if (orc) {
       const agent = m.agents.get(orc.agent)
       if (agent) this.gitWork = this.gitWork.then(() => this.orcMergerFailed(m, agent, orc, 'was stopped with the mission')).catch(() => {})
@@ -398,18 +461,76 @@ export class Missions implements ControlHandlers {
     return this.byToken.get(token)?.terminalId ?? null
   }
 
-  /** Merge agents only. Anything else gets a pointer to SendMessage. */
+  async spawnAgent(callerTerminal: string, rawName: string, task: string): Promise<string> {
+    const caller = this.byTerminal.get(callerTerminal)
+    if (!caller) throw new Error('unknown caller')
+    if (caller.role !== 'coordinator') return 'Only the coordinator starts workers.'
+    const mission = this.missions.get(caller.missionId)!
+    if (mission.state === 'stopped') return 'This mission is stopped. No new workers can start.'
+    if (mission.paused) return 'The human paused this mission. Do not start workers; end your turn and wait.'
+    const live = this.liveIn(mission.repoPath)
+    const limit = this.liveLimitFor(mission.repoPath)
+    if (live >= limit) {
+      return `This space already has ${live} live agents, the most allowed (${limit}). Wait for a worker to finish, or reuse one by messaging it.`
+    }
+    // Plan check is enforced here, not only asked for in the prompt.
+    if (mission.gating === 'plan' && mission.split?.status !== 'approved') {
+      return mission.split?.status === 'pending'
+        ? 'Your split is waiting for the human\'s approval in The ORC. Do not spawn yet; end your turn. You will get a message when they decide.'
+        : 'This mission uses plan check: call propose_split with your proposed workers first, then end your turn and wait for the human\'s approval.'
+    }
+    const name = slug(rawName)
+    if (mission.agents.has(name)) {
+      return `A worker named "${name}" already exists in this mission. Pick another name.`
+    }
+    // Stopped workers don't count: shutting one down makes room for another.
+    const running = [...mission.agents.values()].filter((x) => x.status !== 'exited').length
+    if (running >= this.maxAgentsPerMission) {
+      return `This mission already has ${running} running agents, the most allowed. Reuse an existing worker by messaging it, or stop a finished one with stop_agent.`
+    }
+    let wt: { path: string; branch: string }
+    try {
+      wt = await this.git.addWorktree(mission.repoPath, mission.name, name, mission.branch)
+    } catch (err) {
+      this.orcNote(mission, `could not create a worktree for ${name}: ${String((err as Error).message ?? err)}`)
+      return `The ORC could not create a worktree for "${name}": ${oneLine(String((err as Error).message ?? err), 300)}. Pick another name or tell the human.`
+    }
+    const sessionName = `${mission.name}/${name}`
+    this.launch(mission, {
+      name,
+      sessionName,
+      role: 'worker',
+      parent: caller.name,
+      task,
+      cwd: wt.path,
+      branch: wt.branch,
+      systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName),
+      firstPrompt: this.withPreamble(mission.repoPath, task)
+    })
+    this.feed(mission, { kind: 'spawn', from: caller.name, to: name, text: oneLine(task) })
+    return (
+      `Started worker "${sessionName}" on branch ${wt.branch}. ` +
+      `It will report to you with SendMessage; message it by that name.`
+    )
+  }
+
+  /** Workers and merge agents. The coordinator reports with SendMessage instead. */
   reportDone(callerTerminal: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): string {
     const a = this.byTerminal.get(callerTerminal)
-    if (!a || a.role !== 'merger' || !a.mergerFor) return 'Report to the human/Main with SendMessage; report_done is only for merge agents.'
+    if (!a || a.role === 'coordinator') return 'Coordinators do not call report_done: send your report to the main session with SendMessage.'
     const mission = this.missions.get(a.missionId)!
     const clean = (t?: string): string | null => t?.trim() || null
     const report = { done: clean(extra?.done) ?? summary, left: clean(extra?.left), needsFromHuman: clean(extra?.needsFromHuman) }
-    this.update(callerTerminal, { status: 'done', activity: 'reported done', doneSummary: summary, report, question: null, questionOptions: null, waitingOn: null })
+    this.update(callerTerminal, { status: 'done', activity: 'reported done', doneSummary: summary, report, question: null, questionOptions: null, stuck: null, waitingOn: null })
     this.feed(mission, { kind: 'done', from: a.name, to: a.parent, text: oneLine(summary) })
-    const st = this.orcMergers.get(mission.id)
-    if (st) this.gitWork = this.gitWork.then(() => this.finishOrcMerger(mission, a, st, summary)).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
-    return 'Reported. The ORC takes it from here.'
+    if (a.mergerFor) {
+      this.gitWork = this.gitWork.then(() => this.finishMerger(mission, a, summary)).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
+      return 'Reported. The ORC takes it from here.'
+    }
+    this.record(mission, `Report from ${a.name}`, [summary, report.left ? `Left: ${report.left}` : '', report.needsFromHuman ? `Needs from human: ${report.needsFromHuman}` : ''].filter(Boolean).join('\n\n'))
+    // The app commits for the agent (agents never commit). Runs after the tool replies.
+    this.gitWork = this.gitWork.then(() => this.afterDone(mission, a, summary)).catch((err) => this.orcNote(mission, `git error after ${a.name}'s report: ${String(err)}`))
+    return 'Recorded. The ORC commits and merges your work. Now send the same summary to your coordinator with SendMessage.'
   }
 
   /** Chain of git work after reports, so tests can await it. */
@@ -420,11 +541,11 @@ export class Missions implements ControlHandlers {
     if (!a) throw new Error('unknown caller')
     const mission = this.missions.get(a.missionId)!
     if (a.role !== 'coordinator') return 'Only the coordinator proposes the split.'
-    if (mission.gating !== 'plan') return 'This mission does not use plan check. Start your subagents directly.'
-    if (mission.split?.status === 'approved') return 'A split is already approved. Start its subagents.'
+    if (mission.gating !== 'plan') return 'This mission does not use plan check. Spawn the workers directly with spawn_agent.'
+    if (mission.split?.status === 'approved') return 'A split is already approved. Spawn its workers with spawn_agent.'
     mission.split = { status: 'pending', summary, workers: workers.map((w) => ({ name: slug(w.name), task: w.task })), at: Date.now(), note: null }
-    this.feed(mission, { kind: 'split', from: a.name, to: 'you', text: oneLine(`${summary} (${workers.length} subagents: ${workers.map((w) => w.name).join(', ')})`) })
-    return 'Pending: the human reviews your split in The ORC. End your turn now and do not start any subagents. You will receive a message starting with [The ORC] when they approve or reject it.'
+    this.feed(mission, { kind: 'split', from: a.name, to: 'you', text: oneLine(`${summary} (${workers.length} workers: ${workers.map((w) => w.name).join(', ')})`) })
+    return 'Pending: the human reviews your split in The ORC. End your turn now and do not spawn anything. You will receive a message starting with [The ORC] when they approve or reject it.'
   }
 
   /** orc MCP `integrate_mission`: commits the mission worktree, runs the Verifier on that commit
@@ -436,13 +557,16 @@ export class Missions implements ControlHandlers {
     if (a.role !== 'coordinator') return 'Only the coordinator integrates the mission.'
     const mission = this.missions.get(a.missionId)!
     if (mission.mergedToMain) return 'This mission is already in main.'
+    const busy = [...mission.agents.values()].filter((x) => x.role === 'worker' && x.merge !== 'merged' && x.merge !== 'nothing' && x.status !== 'exited')
+    if (busy.length) return `Not finished: ${busy.map((x) => x.name).join(', ')} not merged yet. Wait for their reports first.`
+    if ([...mission.agents.values()].some((x) => x.role === 'merger' && x.status !== 'exited')) return 'A merge agent is still resolving a conflict. Wait for its result, then call this again.'
     try {
       await this.commitMission(mission)
     } catch (err) {
       return `Not integrated: could not commit the mission worktree (${oneLine(String((err as Error).message ?? err), 300)}). Tell the human.`
     }
     const commit = mission.integrationCommit
-    if (!commit) return 'Nothing to integrate: the mission has no commits. Make your changes in your worktree first, then call this again.'
+    if (!commit) return 'Nothing to integrate: the mission has no commits. Spawn workers to make the changes first, then call this again.'
     if (this.verifying.has(mission.id)) return 'The Verifier is still running. Wait for its verdict (a message starting with [The ORC]), then call this again.'
     if (corrections === undefined) {
       // Raw material for the coordinator only; the app never writes these to the record itself.
@@ -497,7 +621,7 @@ export class Missions implements ControlHandlers {
     this.deliver(
       coord,
       approve
-        ? `[The ORC] The human approved your split.${mission.split.note ? ` Their note: ${mission.split.note}.` : ''} Start the subagents now.`
+        ? `[The ORC] The human approved your split.${mission.split.note ? ` Their note: ${mission.split.note}.` : ''} Spawn the workers now with spawn_agent.`
         : `[The ORC] The human rejected your split. Their note: ${mission.split.note ?? '(none)'}. Revise it and call propose_split again.`
     )
   }
@@ -538,6 +662,15 @@ export class Missions implements ControlHandlers {
     const line = answer.replace(/\s+/g, ' ').trim()
     this.terminals.write(a.terminalId, line)
     setTimeout(() => this.terminals.write(a.terminalId, '\r'), 300)
+  }
+
+  async workerDiff(missionId: string, agentName: string): Promise<DiffView | null> {
+    const mission = this.missions.get(missionId)
+    const a = mission?.agents.get(agentName)
+    if (!mission || !a?.branch || a.role !== 'worker') return null
+    // Merge to main deleted the merged workers' branches (unmerged ones are kept).
+    if (mission.mergedToMain && a.merge === 'merged' && mission.merged.includes(a.name)) return null
+    return this.git.branchDiff(mission.repoPath, mission.baseBranch, a.branch)
   }
 
   /** The mission's diff: base...mission branch, once it has a commit. */
@@ -596,6 +729,8 @@ export class Missions implements ControlHandlers {
         model: mission.models.verifier,
         brief: mission.brief,
         split: mission.split?.status === 'approved' ? mission.split : null,
+        reports: [...mission.agents.values()].filter((x) => x.role === 'worker' && x.doneSummary).map((x) => ({ worker: x.name, summary: x.doneSummary! })),
+        steering: mission.feed.filter((f) => f.kind === 'steer').map((f) => ({ worker: f.to ?? '?', text: f.text })),
         diffStat: diff.files.map((f) => `${f.path} +${f.added} -${f.removed}`).join('\n'),
         patch: diff.patch
       })
@@ -739,11 +874,13 @@ export class Missions implements ControlHandlers {
     const last = m.integrations[m.integrations.length - 1]
     if (last && last.commit === commit) { last.at = at; last.integrationCommit = m.integrationCommit; return }
     const verdict = m.verifier?.status === 'done' ? /VERDICT:\s*(\w+)/.exec(m.verifier.report)?.[1]?.toUpperCase() ?? null : null
+    const branches = m.merged.map((w) => m.agents.get(w)?.branch).filter((b): b is string => !!b)
     const entry: IntegrationEntry = {
       n: m.integrations.length + 1, commit, at, integrationCommit: m.integrationCommit,
+      leads: [...m.merged], branches,
       gate: m.gate && !m.gate.running ? { ok: m.gate.ok, command: m.gate.command } : null,
       verifier: m.verifier && m.verifier.status !== 'running' ? { status: m.verifier.status, verdict } : null,
-      summary: last ? `Integration ${last.n}: counting changes` : 'First integration: counting changes',
+      summary: last ? `Merged ${m.merged.length} worker${m.merged.length === 1 ? '' : 's'} since integration ${last.n}.` : `First integration: ${m.merged.length} worker${m.merged.length === 1 ? '' : 's'} merged.`,
       stats: null, inMain: false, diffError: null
     }
     m.integrations.push(entry)
@@ -778,13 +915,14 @@ export class Missions implements ControlHandlers {
     const integrationCommit = mission.integrationCommit
     let onDone!: (r: IntegrateOutcome) => void
     const promise = new Promise<IntegrateOutcome>((res) => (onDone = res))
-    const st: MergerState = { agent: name, files, attempts: 0, tries, onDone, integrationCommit }
-    this.orcMergers.set(mission.id, st)
+    const st: MergerState = { worker: key, agent: name, files, attempts: 0, queue: [], tries, onDone, integrationCommit }
+    if (!this.mergers.has(mission.id)) this.mergers.set(mission.id, new Map())
+    this.mergers.get(mission.id)!.set(key, st)
     try {
       const cm = await this.git.startOrcConflictMerge(mission.repoPath, this.refOf(mission), mission.mainBranch)
       if (cm.kind !== 'conflict') {
         // Raced: it merged cleanly (or is already there) after all.
-        this.orcMergers.delete(mission.id)
+        this.dropMerger(mission.id, missionGit.OrcMergeKey)
         if (cm.kind === 'up-to-date') return { wait: Promise.resolve(this.integratedOk(mission, null, integrationCommit)) }
         const done = await this.git.landOrcMerge(mission.repoPath, mission.name, mission.mainBranch, `Integrate ${mission.name} into the ORC branch`)
         if (done.kind === 'merged') return { wait: Promise.resolve(this.integratedOk(mission, done.commit, integrationCommit)) }
@@ -811,7 +949,7 @@ export class Missions implements ControlHandlers {
       this.emit()
       return { wait: promise }
     } catch (err) {
-      this.orcMergers.delete(mission.id)
+      this.dropMerger(mission.id, missionGit.OrcMergeKey)
       await this.git.discardMerge(mission.repoPath, mission.name, key).catch((e) => this.orcNote(mission, `could not discard the merge worktree for ${key} (mission ${mission.name}): ${String((e as Error).message ?? e)}`))
       this.orcNote(mission, `could not start a merge agent for ${orcBranch}: ${String((err as Error).message ?? err)}`)
       return null
@@ -853,7 +991,7 @@ export class Missions implements ControlHandlers {
     const done = await this.git.landOrcMerge(mission.repoPath, mission.name, mission.mainBranch, msg)
     if (done.kind === 'moved') {
       // Another integration landed on the same code meanwhile: start over against the new tip.
-      this.orcMergers.delete(mission.id)
+      this.dropMerger(mission.id, missionGit.OrcMergeKey)
       this.endAgent(mission, m, 'orc', `${orcBranch} moved; redoing the merge`)
       await this.git.discardMerge(mission.repoPath, mission.name, key)
       try {
@@ -865,7 +1003,7 @@ export class Missions implements ControlHandlers {
       }
       return
     }
-    this.orcMergers.delete(mission.id)
+    this.dropMerger(mission.id, missionGit.OrcMergeKey)
     this.endAgent(mission, m, 'orc', 'conflict resolved')
     this.feed(mission, { kind: 'conflict', from: m.name, to: null, text: `conflict resolved in ${st.files.join(', ')}`, status: 'ok' })
     st.onDone?.(this.integratedOk(mission, done.commit, st.integrationCommit ?? null))
@@ -873,7 +1011,7 @@ export class Missions implements ControlHandlers {
 
   /** The ORC-branch merge agent failed: throw its worktree away and refuse, naming the files. */
   private async orcMergerFailed(mission: Mission, m: Agent, st: MergerState, why: string): Promise<void> {
-    this.orcMergers.delete(mission.id)
+    this.dropMerger(mission.id, missionGit.OrcMergeKey)
     await this.git.discardMerge(mission.repoPath, mission.name, missionGit.OrcMergeKey).catch((e) => this.orcNote(mission, `could not discard the merge worktree for ${m.name} (mission ${mission.name}): ${String((e as Error).message ?? e)}`))
     if (!m.shutDown) this.endAgent(mission, m, 'orc', `merge agent failed: ${oneLine(why, 120)}`)
     const files = st.files
@@ -971,20 +1109,76 @@ export class Missions implements ControlHandlers {
     // Missions stacked on a branch that is about to be deleted: its content is in main now.
     const gone = new Set(done.map((x) => x.branch))
     for (const x of this.missions.values()) if (gone.has(x.baseBranch) && !x.mergedToMain) x.baseBranch = missionGit.OrcBranch
-    for (const m of done) await this.endMerged(m)
+    const kept: string[] = []
+    for (const m of done) {
+      const k = await this.endMerged(m)
+      kept.push(...k.map((x) => `${m.name}/${x.name} on ${x.branch}`))
+    }
     // Clear out every mission in this repo whose work is now in main (the record notes were written above).
     let cleared = 0
     for (const x of [...this.missions.values()]) {
       if (x.repoPath === repo && x.mergedToMain && x.state === 'stopped' && this.removeMission(x.id)) cleared++
     }
+    const keptNote = kept.length ? ` Kept (not merged): ${kept.join(', ')}.` : ''
     const clearedNote = cleared ? ` Cleared ${cleared} merged mission${cleared === 1 ? '' : 's'}.` : ''
-    return { ok: true, cleared, message: `Merged ${missionGit.OrcBranch} into ${main} at ${r.commit.slice(0, 8)}.${clearedNote}` }
+    return { ok: true, cleared, message: `Merged ${missionGit.OrcBranch} into ${main} at ${r.commit.slice(0, 8)}.${keptNote}${clearedNote}` }
   }
 
-  /** The work is in main: end the sessions, then remove the mission's worktree and branch. */
-  private async endMerged(mission: Mission): Promise<void> {
+  /** The work is in main: end the sessions, then remove merged workers' worktrees and branches and
+   *  the mission's own. Returns the workers kept (not merged). */
+  private async endMerged(mission: Mission): Promise<Agent[]> {
     this.stopMission(mission.id)
-    await this.git.cleanupMission(mission.repoPath, this.refOf(mission))
+    const workers = [...mission.agents.values()].filter((x) => x.role === 'worker' && x.branch)
+    const merged = workers.filter((x) => x.merge === 'merged' && mission.merged.includes(x.name))
+    const kept = workers.filter((x) => !merged.includes(x))
+    await this.git.cleanupMission(mission.repoPath, this.refOf(mission), merged.map((x) => ({ path: x.cwd, branch: x.branch! })))
+    if (kept.length) this.orcNote(mission, `not merged, worktrees kept: ${kept.map((x) => x.name).join(', ')}`)
+    return kept
+  }
+
+  /** The coordinator shuts down a worker whose job is finished. Only
+   *  once its work is merged or there was nothing to merge: before that, The ORC may still need
+   *  to reach it (a conflict to resolve, a diff sent back). The agent becomes "exited", so a
+   *  restart doesn't resume it and nothing is typed into its dead terminal. Worktree and branch
+   *  stay (Merge to main cleans them up). */
+  stopAgent(callerTerminal: string, rawName: string, reason: string | null): string {
+    const caller = this.byTerminal.get(callerTerminal)
+    if (!caller) throw new Error('unknown caller')
+    const mission = this.missions.get(caller.missionId)!
+    const given = rawName.trim()
+    const name = given.startsWith(`${mission.name}/`) ? given.slice(mission.name.length + 1) : given
+    const a = mission.agents.get(name)
+    if (!a || a.role !== 'worker') return `There is no worker named "${name}" in this mission.`
+    if (a === caller) return 'You cannot stop yourself. Call report_done when your task is finished.'
+    if (caller.role !== 'coordinator') return 'Only the coordinator stops workers.'
+    if (a.status === 'exited') return `"${name}" is already stopped.`
+    if (!a.doneSummary) return `"${name}" has not reported done yet. Wait for its report, or message it; only finished workers can be stopped.`
+    if (a.merge !== 'merged' && a.merge !== 'nothing') {
+      const why =
+        a.merge === 'conflict' ? 'its work conflicts with merged work and it is resolving that'
+          : 'The ORC is still committing and merging its work'
+      return `Not stopped: ${why}. Try again once its work is merged.`
+    }
+    this.endAgent(mission, a, caller.name, reason?.trim() ? `shut down: ${oneLine(reason)}` : 'shut down: job finished')
+    return `Stopped "${a.sessionName}". Its worktree and branch are kept; it can no longer be messaged.`
+  }
+
+  /** The human pressed Stop on a worker's card. Unlike stop_agent this works at any point (the
+   *  human decides); unfinished changes stay uncommitted in its worktree. Its parent is told so
+   *  it stops messaging it. Throws with the reason when refused (the UI shows it). */
+  stopWorker(missionId: string, name: string): void {
+    const mission = this.missions.get(missionId)
+    const a = mission?.agents.get(name)
+    if (!mission || !a || a.role !== 'worker') throw new Error(`no worker named "${name}"`)
+    if (mission.state !== 'running') throw new Error('this mission is stopped')
+    if (a.status === 'exited') return
+    const finished = !!a.doneSummary && (a.merge === 'merged' || a.merge === 'nothing')
+    this.endAgent(mission, a, 'you', finished ? 'shut down: job finished' : 'shut down before its work was merged')
+    const parent = a.parent ? mission.agents.get(a.parent) : null
+    if (parent && parent.status !== 'exited') {
+      // Queued, not typed: it reaches the parent on its next turn or tool call without starting one.
+      parent.notes.push(`[The ORC] The human stopped your worker "${a.sessionName}". Its session has ended; do not message it.${finished ? '' : ' Its unfinished work was not merged.'}`)
+    }
   }
 
   /** Ends an agent's session for good. Exited before the kill: terminalExited and SessionEnd
@@ -1003,13 +1197,13 @@ export class Missions implements ControlHandlers {
     this.feed(mission, { kind: 'stopped', from: by, to: a.name, text })
   }
 
-  /** The X on an exited merge agent's card: removes it from the cards and tree. Throws with the
-   *  reason when refused. */
+  /** The X on an exited worker's or merge agent's card: removes it from the cards and tree. Its
+   *  report, merge state, worktree and branch are kept. Throws with the reason when refused. */
   dismissAgent(missionId: string, name: string): void {
     const mission = this.missions.get(missionId)
     const a = mission?.agents.get(name)
-    if (!mission || !a || a.role !== 'merger') throw new Error(`no merge agent named "${name}"`)
-    if (a.status !== 'exited') throw new Error(`${name} is still running.`)
+    if (!mission || !a || a.role === 'coordinator') throw new Error(`no worker or merge agent named "${name}"`)
+    if (a.status !== 'exited') throw new Error(`${name} is still running. Stop it first.`)
     if (a.dismissed) return
     a.dismissed = true
     this.emit()
@@ -1047,11 +1241,11 @@ export class Missions implements ControlHandlers {
         if (agent.status === 'starting') this.update(callerTerminal, { status: 'idle', activity: 'ready' })
         break
       case 'UserPromptSubmit': {
-        // A new turn: a cross-session message from another agent, the merge agent's launch task,
+        // A new turn: a cross-session message from another agent, the worker's or merge agent's launch task,
         // or the human typing.
         const cross = parseCrossSession(e.prompt)
         const fromName = cross ? this.agentNameFor(mission, cross.from) : null
-        const isLaunch = agent.role === 'merger' && (e.prompt ?? '').trim() === agent.task.trim()
+        const isLaunch = agent.role !== 'coordinator' && (e.prompt ?? '').trim() === agent.task.trim()
         const fromOrc = (e.prompt ?? '').startsWith('[The ORC]')
         const system = isSystemPrompt(e.prompt)
         const human = !cross && !isLaunch && !fromOrc && !system
@@ -1062,6 +1256,13 @@ export class Missions implements ControlHandlers {
           agent.pendingQuestion = null
         }
         const taskDone = (e.prompt ?? '').trim().startsWith('<task-notification')
+        // A reported worker given new work (the coordinator's message or the human) is reopened:
+        // not done, not merged, and it must call report_done again.
+        const reopen = agent.role === 'worker' && !!agent.doneSummary && !agent.mergerFor && agent.merge !== 'conflict' && (!!cross || human) && !taskDone
+        if (reopen) {
+          agent.doneSummary = null
+          agent.merge = null
+        }
         this.update(callerTerminal, {
           status: 'working',
           activity: cross ? `message from ${fromName}` : taskDone ? 'subagent finished' : 'thinking',
@@ -1073,6 +1274,7 @@ export class Missions implements ControlHandlers {
         if (cross) this.feed(mission, { kind: 'delivered', from: fromName!, to: agent.name, text: oneLine(cross.body) })
         // Paused: a turn the human didn't start (an agent's message) is interrupted at once.
         if (mission.paused && (cross || fromOrc)) this.terminals.write(callerTerminal, '\x1b')
+        if (human && agent.role === 'worker') this.humanSteered(mission, agent, e.prompt ?? '')
         break
       }
       case 'SubagentStart':
@@ -1115,7 +1317,14 @@ export class Missions implements ControlHandlers {
           // Its turn ended while background subagents keep working: still working, not idle.
           if (!asking) this.update(callerTerminal, { status: 'working', activity: this.backgroundActivity(agent), waitingOn: null })
         } else if (!done && !asking) {
-          this.update(callerTerminal, { status: 'idle', activity: 'turn finished', waitingOn: null })
+          // A worker that has reported (and isn't in conflict) goes back to done, not idle.
+          const back = settledStatus(agent)
+          this.update(callerTerminal, { status: back, activity: back === 'done' ? 'reported done' : 'turn finished', waitingOn: null })
+        }
+        // A worker that kept working after report_done: commit and merge what it did since.
+        if (agent.subagents === 0 && agent.role === 'worker' && agent.doneSummary && (agent.merge === 'merged' || agent.merge === 'nothing') && !agent.mergerFor) {
+          const summary = agent.doneSummary
+          this.gitWork = this.gitWork.then(() => this.afterDone(mission, agent, summary)).catch((err) => this.orcNote(mission, `git error after ${agent.name}'s follow-up work: ${String(err)}`))
         }
         // Notes queued while it was busy would otherwise wait for a hook that never comes.
         if (agent.notes.length) setTimeout(() => this.flushNotes(agent), 800)
@@ -1237,8 +1446,7 @@ export class Missions implements ControlHandlers {
     })
     if (a.mergerFor && !a.shutDown) {
       const mission = this.missions.get(a.missionId)!
-      const st = this.orcMergers.get(mission.id)
-      if (st) this.gitWork = this.gitWork.then(() => this.orcMergerFailed(mission, a, st, 'exited before finishing')).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
+      this.gitWork = this.gitWork.then(() => this.mergerFailed(mission, a, 'exited before finishing')).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
     }
     if (failedToStart) this.orcNote(this.missions.get(a.missionId)!, `${a.name}: claude exited before starting (code ${exitCode}). Its terminal shows the reason.`)
   }
@@ -1254,11 +1462,233 @@ export class Missions implements ControlHandlers {
     return { name: m.name, branch: m.branch, path: m.worktree }
   }
 
-  /** The app's own commit/merge agents: ORC-branch merges in flight, by mission. Not persisted:
-   *  a restart leaves stale merge worktrees, replaced the next time an integration conflicts. */
-  private orcMergers = new Map<string, MergerState>()
-  /** Off: a conflict is refused outright instead of starting a merge agent (unit tests). */
+  private async afterDone(mission: Mission, a: Agent, summary: string): Promise<void> {
+    if (!a.branch || mission.mergedToMain) return
+    // A conflict hand-back is only finished when the markers are gone.
+    if (a.merge === 'conflict') {
+      const left = missionGit.markersLeft(a.cwd, a.conflictFiles)
+      if (left.length) {
+        this.deliver(a, `[The ORC] Conflict markers are still in ${left.join(', ')}. Resolve them, then call report_done again.`)
+        return
+      }
+    }
+    const title = oneLine(summary.split('\n')[0], 72)
+    const sha = await this.git.commitAll(mission.repoPath, a.cwd, `${a.name}: ${title}\n\n${summary}\n\nMission: ${mission.name}\nORC-Agent: ${a.sessionName}`)
+    if (sha) this.feed(mission, { kind: 'commit', from: 'orc', to: a.name, text: `committed ${sha.slice(0, 8)} on ${a.branch}` })
+    if (!sha && a.merge !== 'conflict' && !(await this.hasUnmergedCommits(mission, a))) {
+      a.merge = mission.merged.includes(a.name) ? 'merged' : 'nothing'
+      this.emit()
+        return
+    }
+    a.merge = 'committed'
+    await this.routeCommitted(mission, a)
+  }
+
+  /** What happens to committed work: held while paused, else merged into the mission branch. */
+  private async routeCommitted(mission: Mission, a: Agent): Promise<void> {
+    if (mission.paused) {
+      if (!mission.held.includes(a.name)) mission.held.push(a.name)
+      this.feed(mission, { kind: 'orc', from: 'orc', to: a.name, text: 'merge held: mission paused' })
+      return
+    }
+    await this.mergeWorker(mission, a)
+  }
+
+  private async hasUnmergedCommits(mission: Mission, a: Agent): Promise<boolean> {
+    const r = await missionGit.git(mission.repoPath, ['rev-list', '--count', `${mission.branch}..${a.branch}`], { allowFail: true })
+    if (r.code !== 0) return (await missionGit.git(mission.repoPath, ['rev-list', '--count', `${mission.baseBranch}..${a.branch}`], { allowFail: true })).stdout !== '0'
+    return r.stdout !== '0'
+  }
+
+  /** Conflicted merges per mission (by worker) that a merge agent is resolving, each in its own
+   *  merge worktree, so several run in parallel and none holds the integration worktree. A merge
+   *  whose conflicting files overlap an active one waits in that one's `queue` and is retried
+   *  once it lands. Not persisted: a restart leaves stale merge worktrees, replaced the next
+   *  time that worker conflicts. */
+  private mergers = new Map<string, Map<string, MergerState>>()
+  /** Off: a conflict goes straight back to the worker (unit tests of that path). */
   useMergeAgent = true
+
+  private mergerFor(missionId: string, agentName: string): MergerState | undefined {
+    for (const st of this.mergers.get(missionId)?.values() ?? []) if (st.agent === agentName) return st
+    return undefined
+  }
+
+  private dropMerger(missionId: string, worker: string): void {
+    const m = this.mergers.get(missionId)
+    m?.delete(worker)
+    if (m?.size === 0) this.mergers.delete(missionId)
+  }
+
+  private async mergeWorker(mission: Mission, a: Agent, tries = 0): Promise<void> {
+    const active = this.mergers.get(mission.id)
+    if (active?.has(a.name)) return
+    for (const st of active?.values() ?? []) if (st.queue.includes(a.name)) return
+    await this.git.ensureMissionWorktree(mission.repoPath, this.refOf(mission), mission.baseBranch)
+    const integration = mission.branch
+    // After repeated races with other landing merges, stop retrying and hand it back.
+    const keep = this.useMergeAgent && !a.shutDown && mission.state === 'running' && tries < 3
+    const r = await this.git.mergeIntoMission(mission.repoPath, this.refOf(mission), a.branch!, `Merge ${a.name} into ${integration}`)
+    if (r.kind === 'conflict') {
+      if (keep) {
+        const blocker = [...(this.mergers.get(mission.id)?.values() ?? [])].find((st) => st.files.some((f) => r.files.includes(f)))
+        if (blocker) {
+          blocker.queue.push(a.name)
+          this.feed(mission, { kind: 'orc', from: 'orc', to: a.name, text: `merge waits: a conflict in ${blocker.files.join(', ')} is being resolved first` })
+          return
+        }
+        if (await this.startMerger(mission, a, r.files, tries)) return
+      }
+      await this.conflictFallback(mission, a, r.files)
+      return
+    }
+    await this.mergedInto(mission, a, r.kind === 'merged' ? r.commit : null)
+  }
+
+  /** The old behavior: the worker resolves it in its own worktree, or the human is told. */
+  private async conflictFallback(mission: Mission, a: Agent, files: string[]): Promise<void> {
+    const integration = mission.branch
+    const coord = [...mission.agents.values()].find((x) => x.role === 'coordinator')
+    a.merge = 'conflict'
+    a.conflictFiles = files
+    if (a.shutDown) {
+      // Its session is gone, so nobody can resolve it in its worktree: leave the worktree alone
+      // (the merge was aborted) and hand the conflict to the coordinator and the human.
+      this.feed(mission, { kind: 'conflict', from: a.name, to: 'you', text: `conflicts with ${integration} in ${files.join(', ')}; ${a.name} is stopped, so it was not merged`, status: 'failed' })
+      if (coord) this.deliver(coord, `[The ORC] ${a.name}'s work conflicts with already-merged work in ${files.join(', ')}, and ${a.name} was stopped, so it was not merged. Tell the human; a new worker can redo that part.`)
+      this.emit()
+      return
+    }
+    this.feed(mission, { kind: 'conflict', from: a.name, to: 'coordinator', text: `conflicts with ${integration} in ${files.join(', ')}`, status: 'failed' })
+    // Leave the conflict in the worker's own worktree for it to resolve; its next
+    // report_done commits the resolution and the merge is retried.
+    await this.git.prepareConflict(mission.repoPath, a.cwd, integration)
+    this.deliver(a, `[The ORC] Your branch conflicts with work already merged (${files.join(', ')}). The conflict markers are now in your worktree. Edit the files to resolve them so both changes survive. Run no git commands (The ORC stages and commits), then call report_done again.`)
+    if (coord) this.deliver(coord, `[The ORC] ${a.name}'s work conflicts with already-merged work in ${files.join(', ')}. ${a.name} has been asked to resolve it; step in if it needs direction.`)
+    // Its work is not done any more: it has a conflict to resolve. Without this, "done" is
+    // sticky and a permission prompt during the resolution never shows as needs-you.
+    a.status = 'working'
+    a.activity = 'resolving a conflict'
+    this.emit()
+  }
+
+  /** Starts a merge agent in the worker's own merge worktree, which holds the conflicted merge.
+   *  Returns true when the merge is handled (agent started, or it merged cleanly after all);
+   *  false when it could not start (the caller falls back). */
+  private async startMerger(mission: Mission, a: Agent, files: string[], tries: number): Promise<boolean> {
+    let name = slug(`merge-${a.name}`)
+    for (let i = 2; mission.agents.has(name); i++) name = slug(`merge-${a.name}-${i}`)
+    const st: MergerState = { worker: a.name, agent: name, files, attempts: 0, queue: [], tries }
+    if (!this.mergers.has(mission.id)) this.mergers.set(mission.id, new Map())
+    this.mergers.get(mission.id)!.set(a.name, st)
+    const integration = mission.branch
+    try {
+      const cm = await this.git.startConflictMerge(mission.repoPath, this.refOf(mission), a.name, a.branch!, `Merge ${a.name} into ${integration}`)
+      if (cm.kind === 'clean') {
+        // Another merge landed in between and the conflict is gone: just land it.
+        this.dropMerger(mission.id, a.name)
+        const done = await this.git.landMerge(mission.repoPath, this.refOf(mission), a.name, `Merge ${a.name} into ${integration}`)
+        if (done.kind === 'merged') await this.mergedInto(mission, a, done.commit)
+        else {
+          await this.git.discardMerge(mission.repoPath, mission.name, a.name)
+          await this.mergeWorker(mission, a, tries + 1)
+        }
+        await this.drainMerges(mission, st.queue)
+        return true
+      }
+      st.files = cm.files
+      const sessionName = `${mission.name}/${name}`
+      const coord = [...mission.agents.values()].find((x) => x.role === 'coordinator')
+      const task = `Resolve the merge conflict from merging ${a.name} into ${integration}: ${cm.files.join(', ')}`
+      this.launch(mission, {
+        name,
+        sessionName,
+        role: 'merger',
+        parent: coord?.name ?? null,
+        task,
+        cwd: cm.path,
+        branch: null,
+        systemPrompt: mergerPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, a.name, cm.files),
+        firstPrompt: task
+      })
+      mission.agents.get(name)!.mergerFor = a.name
+      a.merge = 'conflict'
+      a.conflictFiles = cm.files
+      this.feed(mission, { kind: 'conflict', from: 'orc', to: name, text: `resolving conflict in ${cm.files.join(', ')} (${a.name} into ${integration})` })
+      this.emit()
+      return true
+    } catch (err) {
+      this.dropMerger(mission.id, a.name)
+      await this.git.discardMerge(mission.repoPath, mission.name, a.name).catch((e) => this.orcNote(mission, `could not discard the merge worktree for ${a.name} (mission ${mission.name}): ${String((e as Error).message ?? e)}`))
+      this.orcNote(mission, `could not start a merge agent:${String((err as Error).message ?? err)}`)
+      return false
+    }
+  }
+
+  /** A merge agent reported done (or `cannot resolve`): conclude the merge or fall back. */
+  private async finishMerger(mission: Mission, m: Agent, summary: string): Promise<void> {
+    const st = this.mergerFor(mission.id, m.name)
+    if (!st) return
+    if (st.worker === missionGit.OrcMergeKey) return this.finishOrcMerger(mission, m, st, summary)
+    const w = mission.agents.get(st.worker)!
+    if (/^\s*cannot resolve/i.test(summary)) return this.mergerFailed(mission, m, `reported it cannot resolve: ${oneLine(summary, 160)}`)
+    const integration = mission.branch
+    const r = await this.git.concludeMerge(mission.repoPath, this.refOf(mission), w.name, st.files, `Merge ${w.name} into ${integration}\n\nConflict resolved by ${m.name}: ${oneLine(summary, 200)}`)
+    if (r.kind === 'markers') {
+      if (++st.attempts < 3) {
+        this.deliver(m, `[The ORC] Conflict markers are still in ${r.files.join(', ')}. Resolve them, then call report_done again.`)
+        m.status = 'working'
+        this.emit()
+        return
+      }
+      return this.mergerFailed(mission, m, `left conflict markers in ${r.files.join(', ')}`)
+    }
+    this.dropMerger(mission.id, st.worker)
+    this.endAgent(mission, m, 'orc', r.kind === 'moved' ? 'integration moved; redoing the merge' : 'conflict resolved')
+    if (r.kind === 'moved') {
+      // Another merge landed on the same code meanwhile: start over against the new tip.
+      await this.git.discardMerge(mission.repoPath, mission.name, w.name)
+      await this.mergeWorker(mission, w, st.tries + 1)
+    } else {
+      this.feed(mission, { kind: 'conflict', from: m.name, to: w.name, text: `conflict resolved in ${st.files.join(', ')}`, status: 'ok' })
+      await this.mergedInto(mission, w, r.commit)
+    }
+    await this.drainMerges(mission, st.queue)
+  }
+
+  /** The merge agent failed: drop its merge worktree and use the old hand-back. */
+  private async mergerFailed(mission: Mission, m: Agent, why: string): Promise<void> {
+    const st = this.mergerFor(mission.id, m.name)
+    if (!st) return
+    if (st.worker === missionGit.OrcMergeKey) return this.orcMergerFailed(mission, m, st, why)
+    this.dropMerger(mission.id, st.worker)
+    await this.git.discardMerge(mission.repoPath, mission.name, st.worker)
+    if (mission.state === 'stopped') return
+    if (!m.shutDown) this.endAgent(mission, m, 'orc', `merge agent failed: ${oneLine(why, 120)}`)
+    this.feed(mission, { kind: 'conflict', from: m.name, to: 'you', text: `merge agent ${why}; falling back to ${st.worker}`, status: 'failed' })
+    await this.conflictFallback(mission, mission.agents.get(st.worker)!, st.files)
+    await this.drainMerges(mission, st.queue)
+  }
+
+  private async drainMerges(mission: Mission, queue: string[]): Promise<void> {
+    for (const n of queue) {
+      const w = mission.agents.get(n)
+      if (w?.branch && w.merge !== 'merged') await this.mergeWorker(mission, w)
+    }
+  }
+
+  private async mergedInto(mission: Mission, a: Agent, commit: string | null): Promise<void> {
+    a.merge = 'merged'
+    a.conflictFiles = []
+    if (!mission.merged.includes(a.name)) mission.merged.push(a.name)
+    if (commit) {
+      mission.integrationCommit = commit
+      this.feed(mission, { kind: 'merge', from: a.name, to: null, text: `merged into ${mission.branch}`, status: 'ok' })
+      const gate = this.gateCommandFor(mission.repoPath)
+      if (gate) await this.runGate(mission.id, gate)
+    }
+    this.emit()
+  }
 
   /** A space's mission-records folder, or null (off: unit tests). index.ts wires this to Spaces. */
   recordsDirFor: (repo: string) => string | null = () => null
@@ -1297,21 +1727,25 @@ export class Missions implements ControlHandlers {
     return n
   }
 
-  /** Pause: every agent mid-turn gets Esc; merges and deliveries are held. The human can still
+  /** Pause: every agent mid-turn gets Esc; spawns, merges and deliveries are held. The human can still
    *  type to any agent. */
   pauseMission(id: string): void {
     const m = this.missions.get(id)
     if (!m || m.paused || m.state !== 'running') return
     m.paused = true
     for (const a of m.agents.values()) if (a.inTurn) this.terminals.write(a.terminalId, '\x1b')
-    this.feed(m, { kind: 'orc', from: 'you', to: null, text: 'mission paused: agents interrupted; messages from The ORC are held' })
+    this.feed(m, { kind: 'orc', from: 'you', to: null, text: 'mission paused: agents interrupted; spawns, merges and messages from The ORC are held' })
   }
 
   resumeMission(id: string): void {
     const m = this.missions.get(id)
     if (!m || !m.paused) return
     m.paused = false
-    this.feed(m, { kind: 'orc', from: 'you', to: null, text: 'mission resumed', status: 'ok' })
+    this.feed(m, { kind: 'orc', from: 'you', to: null, text: `mission resumed${m.held.length ? `; merging held work: ${m.held.join(', ')}` : ''}`, status: 'ok' })
+    for (const name of m.held.splice(0)) {
+      const a = m.agents.get(name)
+      if (a) this.gitWork = this.gitWork.then(() => this.routeCommitted(m, a)).catch((err) => this.orcNote(m, `merge error: ${String(err)}`))
+    }
     for (const a of m.agents.values()) this.flushNotes(a)
   }
 
@@ -1373,6 +1807,17 @@ export class Missions implements ControlHandlers {
     this.feed(mission, { kind: 'orc', from: 'orc', to: null, text: oneLine(text), status })
   }
 
+  private humanSteered(mission: Mission, worker: Agent, prompt: string): void {
+    this.feed(mission, { kind: 'steer', from: 'you', to: worker.name, text: oneLine(prompt) })
+    const coord = worker.parent ? mission.agents.get(worker.parent) : null
+    if (coord && coord.status !== 'exited') {
+      coord.notes.push(
+        `[The ORC] The human typed directly to your worker "${worker.sessionName}": "${oneLine(prompt, 400)}". ` +
+          'They are steering that worker themselves. Do not override or repeat their instructions to it.'
+      )
+    }
+  }
+
   private messageSent(mission: Mission, sender: Agent, e: HookEvent): void {
     const input = e.tool_input ?? {}
     const res = (e.tool_response ?? {}) as { success?: boolean; message?: string; display?: string }
@@ -1415,8 +1860,8 @@ export class Missions implements ControlHandlers {
       ...a,
       status: 'starting',
       activity: 'starting',
-      lastInstructionBy: a.role === 'merger' ? (a.parent ?? 'coordinator') : null,
-      lastInstructionAt: a.role === 'merger' ? Date.now() : null,
+      lastInstructionBy: a.role !== 'coordinator' ? (a.parent ?? 'coordinator') : null,
+      lastInstructionAt: a.role !== 'coordinator' ? Date.now() : null,
       sessionId: randomUUID(),
       terminalId,
       question: null,
@@ -1424,6 +1869,8 @@ export class Missions implements ControlHandlers {
       tokens: 0,
       contextTokens: 0,
       startedAt: Date.now(),
+      merge: null,
+      conflictFiles: [],
       waitingOn: null,
       idlePolls: 0,
       tally: null,
@@ -1458,7 +1905,7 @@ export class Missions implements ControlHandlers {
         token: agent.token,
         controlPort: this.controlPort,
         permissionMode: mission.permissionMode,
-        model: mission.models.coordinator,
+        model: agent.role === 'coordinator' ? mission.models.coordinator : mission.models.worker,
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
         ownStatusLine: ownerStatusLine(agent.cwd),
@@ -1473,8 +1920,10 @@ export class Missions implements ControlHandlers {
     this.emit()
   }
 
-  private systemPromptFor(mission: Mission): string {
-    return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, `${mission.name}/coordinator`, mission.repoPath, mission.gating, this.pastRecordsFor(mission)))
+  private systemPromptFor(mission: Mission, a: Agent): string {
+    if (a.role === 'coordinator') return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission)))
+    const parent = a.parent ? mission.agents.get(a.parent) : null
+    return workerPrompt(mission.name, a.sessionName, parent?.sessionName ?? `${mission.name}/coordinator`)
   }
 
   // Persistence and recovery --------------------------------------------------
@@ -1487,7 +1936,7 @@ export class Missions implements ControlHandlers {
       missions: [...this.missions.values()].map((m) => ({
         id: m.id, name: m.name, repoPath: m.repoPath, baseBranch: m.baseBranch, permissionMode: m.permissionMode,
         models: m.models, mainBranch: m.mainBranch, queueItemId: m.queueItemId, state: m.state, createdAt: m.createdAt, feed: m.feed.slice(-MaxFeed), gating: m.gating,
-        split: m.split, branch: m.branch, worktree: m.worktree, integrationCommit: m.integrationCommit, review: m.review, gate: m.gate,
+        split: m.split, merged: m.merged, branch: m.branch, worktree: m.worktree, integrationCommit: m.integrationCommit, review: m.review, gate: m.gate,
         verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
         agents: [...m.agents.values()].map((a) => ({
           ...agentView(a),
@@ -1514,11 +1963,11 @@ export class Missions implements ControlHandlers {
     }
     for (const sm of saved.missions) {
       if (this.missions.has(sm.id)) continue
-      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged: _merged, held: _held, ...rest } = sm
+      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged, held: _held, ...rest } = sm
       // Saved before per-role models: keep what it ran with (one model, or Claude Code's defaults).
       const legacy = legacyModel?.trim() || null
       const roleModels = models
-        ? (Object.fromEntries(ModelRoles.map((r) => [r, models[r] ?? null])) as RoleModels)
+        ? (Object.fromEntries(ModelRoles.map((r) => [r, models[r] ?? (r === 'worker' ? (models as Record<string, string | null>).lead ?? null : null)])) as RoleModels)
         : ({ ...Object.fromEntries(ModelRoles.map((r) => [r, legacy])), advisor: null } as RoleModels)
       const mission: Mission = {
         ...rest,
@@ -1527,14 +1976,16 @@ export class Missions implements ControlHandlers {
         queueItemId: queueItemId ?? null,
         branch: branch ?? missionGit.legacyIntegrationBranch(rest.name),
         worktree: worktree ?? missionGit.legacyIntegrationPath(rest.repoPath, rest.name),
+        merged: merged ?? [],
+        held: [],
         review: review ?? null,
         integrated: integrated ?? null,
         // Saved with one integration only: it becomes the single entry.
-        integrations: integrations ?? (integrated ? [migratedEntry(integrated, rest.gate, rest.verifier, !!rest.mergedToMain)] : []),
+        integrations: integrations ?? (integrated ? [migratedEntry(integrated, merged ?? [], rest.gate, rest.verifier, !!rest.mergedToMain)] : []),
         readyHold: readyHold ?? null,
         integrateError: integrateError ?? null,
-        // Spawn and waiting entries belong to the old hierarchy; the feed keeps the rest.
-        feed: (rest.feed ?? []).filter((f) => (f.kind as string) !== 'spawn' && (f.kind as string) !== 'waiting'),
+        // 'waiting' entries belong to the old lead-with-subagents status, which no longer exists.
+        feed: (rest.feed ?? []).filter((f) => (f.kind as string) !== 'waiting'),
         agents: new Map()
       }
       this.missions.set(mission.id, mission)
@@ -1546,11 +1997,16 @@ export class Missions implements ControlHandlers {
           opts.kill(pid)
           log.push(`${mission.name}/${sa.name}: ended orphaned process ${pid}`)
         }
-        // Only the coordinator comes back: workers, leads and merge agents of the old hierarchy are dropped.
-        if (view.role !== 'coordinator') continue
+        // Merge agents do not come back: their merge state was not saved (a worker's conflict is retried below).
+        // Merge agents saved before the merger role had role 'worker' and no branch.
+        if (view.role === 'merger' || (view.role === 'worker' && !view.branch)) continue
+        const merge = ((view.merge as string) === 'review' ? 'committed' : view.merge) ?? null
         const agent: Agent = {
           ...view,
-          status: (view.status as string) === 'waiting' ? 'idle' : view.status,
+          merge: merge === 'conflict' && view.role === 'worker' && !view.shutDown ? 'committed' : merge,
+          conflictFiles: view.conflictFiles ?? [],
+          // 'waiting' (the old lead-with-subagents status) settles as idle or done.
+          status: (view.status as string) === 'waiting' ? settledStatus({ doneSummary: view.doneSummary, merge }) : view.status,
           waitingOn: view.question ? 'question' : null,
           idlePolls: 0,
           tally: transcriptPath ? new TranscriptTally(transcriptPath) : null,
@@ -1568,15 +2024,26 @@ export class Missions implements ControlHandlers {
         this.byTerminal.set(agent.terminalId, agent)
       }
       if (mission.state !== 'running' || mission.mergedToMain) continue
-      // The mission's worktree is the coordinator's cwd: bring it back if it went missing.
+      // The mission's worktree is where workers merge: bring it back if it went missing.
       if (!existsSync(mission.worktree)) {
         await this.git.ensureMissionWorktree(mission.repoPath, this.refOf(mission), mission.baseBranch).catch((err) => {
           log.push(`${mission.name}: could not recreate its worktree (${String((err as Error).message ?? err)})`)
         })
       }
+      // A merge cut off by the crash: abort it in the mission worktree only.
+      if (existsSync(mission.worktree) && (await missionGit.git(mission.worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true })).code === 0) {
+        await missionGit.git(mission.worktree, ['merge', '--abort'], { allowFail: true })
+        log.push(`${mission.name}: aborted a merge left half-done in the mission worktree`)
+      }
       for (const agent of mission.agents.values()) {
         if (agent.status === 'exited' || agent.shutDown) continue
         await this.relaunch(mission, agent, log)
+      }
+      // Work committed but not yet merged (held by a pause, or cut off by the crash).
+      for (const agent of mission.agents.values()) {
+        if (agent.role === 'worker' && agent.merge === 'committed') {
+          this.gitWork = this.gitWork.then(() => this.routeCommitted(mission, agent)).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
+        }
       }
       for (const line of log.filter((l) => l.startsWith(`${mission.name}`))) this.orcNote(mission, line, 'ok')
     }
@@ -1607,7 +2074,11 @@ export class Missions implements ControlHandlers {
       agent.activity = hadTurn ? 'resumed after restart' : 'restarted'
     }
     try {
-      this.startSession(mission, agent, { systemPrompt: this.systemPromptFor(mission), resume: hadTurn })
+      this.startSession(mission, agent, {
+        systemPrompt: this.systemPromptFor(mission, agent),
+        resume: hadTurn,
+        firstPrompt: hadTurn || agent.role !== 'worker' ? undefined : agent.task
+      })
     } catch (err) {
       // One agent that can't start must not stop the rest from coming back.
       agent.status = 'exited'
@@ -1615,16 +2086,21 @@ export class Missions implements ControlHandlers {
       log.push(`${mission.name}/${agent.name}: could not restart (${String((err as Error).message ?? err)})`)
       return
     }
+    if (agent.role === 'worker' && agent.branch) {
+      const dirty = (await missionGit.git(agent.cwd, ['status', '--porcelain'], { allowFail: true })).stdout
+      if (dirty) log.push(`${mission.name}/${agent.name}: worktree has uncommitted changes (kept)`)
+    }
     log.push(`${mission.name}/${agent.name}: ${hadTurn ? 'resumed' : 'restarted'}`)
   }
 
-  /** Brings a stopped mission back (Stop pressed by mistake): its coordinator is resumed with its
-   *  conversation. Throws with the reason when it can't (the UI shows it). */
+  /** Brings a stopped mission back (Stop pressed by mistake): every session the Stop ended is
+   *  resumed with its conversation. Workers shut down on their own stay down. Throws with the
+   *  reason when it can't (the UI shows it). */
   async restartMission(id: string): Promise<void> {
     const m = this.missions.get(id)
     if (!m || m.state !== 'stopped') return
-    if (m.mergedToMain) throw new Error('this mission was merged to main and its worktree removed; start a new mission instead')
-    const back = [...m.agents.values()].filter((a) => !a.shutDown && a.role === 'coordinator')
+    if (m.mergedToMain) throw new Error('this mission was merged to main and its worktrees removed; start a new mission instead')
+    const back = [...m.agents.values()].filter((a) => !a.shutDown && a.role !== 'merger')
     const live = this.liveIn(m.repoPath)
     const limit = this.liveLimitFor(m.repoPath)
     const wanted = back.filter((a) => a.status !== 'done').length
@@ -1640,7 +2116,7 @@ export class Missions implements ControlHandlers {
     for (const a of back) {
       // Stop marked the coordinator exited; what it was doing is gone, so it comes back idle (or
       // still asking) the way a crash restart does.
-      if (a.status === 'exited') a.status = a.doneSummary ? 'done' : a.question ? 'needs-you' : 'working'
+      if (a.status === 'exited') a.status = a.doneSummary && a.merge !== 'conflict' ? 'done' : a.question ? 'needs-you' : 'working'
       a.waitingOn = a.question ? 'question' : null
       a.inTurn = false
       a.subagents = 0
@@ -1691,9 +2167,12 @@ function agentView(a: Agent): AgentView {
     ...(a.questionOptions ? { questionOptions: a.questionOptions } : {}),
     doneSummary: a.doneSummary,
     ...(a.report ? { report: a.report } : {}),
+    ...(a.stuck ? { stuck: a.stuck } : {}),
     tokens: a.tokens,
     contextTokens: a.contextTokens,
     startedAt: a.startedAt,
+    merge: a.merge,
+    conflictFiles: a.conflictFiles,
     ...(a.shutDown ? { shutDown: true } : {}),
     ...(a.dismissed ? { dismissed: true } : {}),
     ...(a.exitKind ? { exitKind: a.exitKind, exitCode: a.exitCode ?? null } : {})

@@ -106,7 +106,7 @@ async function integrateNow(m: Missions, id: string, c: string): Promise<string>
   const v = () => m.views()[0]
   writeFileSync(join(v().worktree, 'a.txt'), 'hi\n')
   const waiting = await integrateNow(m, id, c)
-  ok('checkpointed: the merge waits for the human\'s review', /review/.test(waiting) && v().review?.status === 'pending' && v().merged?.length === undefined && !existsSync(join(r, 'a.txt')) && v().integrated === null, waiting)
+  ok('checkpointed: the merge waits for the human\'s review', /review/.test(waiting) && v().review?.status === 'pending' && !existsSync(join(r, 'a.txt')) && v().integrated === null, waiting)
   const diff = await m.missionDiff(id)
   ok('the mission diff is available for review', diff?.files[0]?.path === 'a.txt')
   m.requestChanges(id, 'add a newline at the end')

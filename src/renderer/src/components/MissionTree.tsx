@@ -11,7 +11,7 @@ import { StatusDot } from './AgentCard'
 import { StatusPill } from './StatusPill'
 import { HoverDelay, NodeHoverCard, observeStatus } from './NodeHoverCard'
 
-/** `level`: 1 for the coordinator, 2 for a merge agent (its depth in the tree, plus one). */
+/** `level`: 1 for the coordinator, 2 for a worker or merge agent (its depth in the tree, plus one). */
 type AgentNodeData = { kind: 'agent'; agent: AgentView; selected: boolean; parent: string | null; lastLine: string | null; dim: boolean; hit: boolean; tab: boolean; level: number; label: string }
 type TreeNodeData = AgentNodeData
 
@@ -65,7 +65,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
     onMouseLeave: (): void => { clearTimeout(timer.current); setRect(null) }
   }
   const card = rect && !far ? <NodeHoverCard agent={a} rect={rect} parent={data.parent} lastLine={data.lastLine} /> : null
-  const roleWord = a.role === 'coordinator' ? 'coordinator' : 'merge agent'
+  const roleWord = a.role === 'coordinator' ? 'coordinator' : a.role === 'worker' ? 'worker' : 'merge agent'
   const crashed = a.exitKind === 'crashed'
   const human: HumanStatus = agentHumanStatus(a)
   const state = human.label
@@ -377,7 +377,7 @@ function ZoomControls({ legend, bottom }: { legend: boolean; bottom: number }): 
   )
 }
 
-/** The mission's tree: the coordinator, with its merge agent under it while that runs. With
+/** The mission's tree: the coordinator, with its workers (and a merge agent while one runs) under it. With
  *  `showMessages`, the latest messages between agents are drawn as dashed edges (red when
  *  Claude Code said "not sent"). */
 function MissionTreeView({ agents, feed, selected, onSelect, showMessages }: {

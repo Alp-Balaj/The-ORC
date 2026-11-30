@@ -11,6 +11,7 @@ export const BriefPreambleMax = 1000
 
 export const DefaultMaxLive = 6
 export const DefaultUsageThreshold = 80
+export const DefaultIdleStopMinutes = 15
 export const DefaultMaxParallel = 2
 const clampParallel = (n: unknown): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.max(1, Math.min(10, Math.round(n))) : DefaultMaxParallel
@@ -21,7 +22,8 @@ function cleanModels(v: unknown): Partial<RoleModels> {
   const out: Partial<RoleModels> = {}
   if (!v || typeof v !== 'object') return out
   for (const role of ModelRoles) {
-    const m = (v as Record<string, unknown>)[role]
+    // Saved before the rename: the worker model was called `lead`.
+    const m = (v as Record<string, unknown>)[role] ?? (role === 'worker' ? (v as Record<string, unknown>).lead : undefined)
     if (typeof m === 'string' && m.trim()) out[role] = m.trim()
     else if (m === null && role === 'advisor') out[role] = null
   }
@@ -30,6 +32,9 @@ function cleanModels(v: unknown): Partial<RoleModels> {
 
 const clampThreshold = (n: unknown): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.max(1, Math.min(100, Math.round(n))) : DefaultUsageThreshold
+
+const clampIdleStop = (n: unknown): number =>
+  typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1440, Math.round(n))) : DefaultIdleStopMinutes
 
 interface Settings {
   gateCommand: string | null
@@ -40,6 +45,8 @@ interface Settings {
   models: Partial<RoleModels>
   /** Plan usage % at which this space's queue pauses. */
   usageThreshold: number
+  /** Minutes after which a finished worker's session is stopped. 0: never. */
+  idleStopMinutes: number
   /** Most backlog-queue items running at once. 1: one at a time, each stacked on the last. */
   maxParallel: number
   /** Desktop notifications (and the needs-you badge) for this space's missions. */
@@ -92,6 +99,7 @@ export class Spaces {
               runCommand: typeof o.runCommand === 'string' && o.runCommand ? o.runCommand : null,
               models: cleanModels(o.models),
               usageThreshold: clampThreshold(o.usageThreshold),
+              idleStopMinutes: clampIdleStop(o.idleStopMinutes),
               maxParallel: clampParallel(o.maxParallel),
               notifications: o.notifications !== false,
               autoIntegrate: o.autoIntegrate !== false,
@@ -112,7 +120,7 @@ export class Spaces {
   }
 
   private get(root: string): Settings {
-    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', enrolledAt: null }
+    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', enrolledAt: null }
   }
 
   /** suggestGate per root, read once. */
@@ -155,6 +163,10 @@ export class Spaces {
     return this.get(root).usageThreshold
   }
 
+  idleStopMinutes(root: string): number {
+    return this.get(root).idleStopMinutes
+  }
+
   maxParallel(root: string): number {
     return this.get(root).maxParallel
   }
@@ -179,6 +191,7 @@ export class Spaces {
     next.maxLive = Math.max(1, Math.min(50, Math.round(next.maxLive) || DefaultMaxLive))
     next.models = cleanModels(next.models)
     next.usageThreshold = clampThreshold(next.usageThreshold)
+    next.idleStopMinutes = clampIdleStop(next.idleStopMinutes)
     next.maxParallel = clampParallel(next.maxParallel)
     next.notifications = next.notifications !== false
     next.autoIntegrate = next.autoIntegrate !== false

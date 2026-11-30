@@ -4,7 +4,7 @@ import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-t
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
 
-export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
+export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
 
 function listen<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const fn = (_e: unknown, ...args: unknown[]): void => cb(...(args as A))
@@ -55,6 +55,8 @@ const api = {
   decideSplit: (id: string, approve: boolean, note: string | null): Promise<void> => ipcRenderer.invoke('missions:decide-split', id, approve, note),
   /** Checkpointed: approves the mission's diff review; integrate_mission then merges it into the ORC branch. */
   approveReview: (id: string): Promise<void> => ipcRenderer.invoke('missions:approve-review', id),
+  stopWorker: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:stop-worker', id, agent),
+  workerDiff: (id: string, agent: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:worker-diff', id, agent),
   dismissAgent: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:dismiss-agent', id, agent),
   missionDiff: (id: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:diff', id),
   integrationDiff: (id: string, n: number): Promise<DiffView | null> => ipcRenderer.invoke('missions:integration-diff', id, n),

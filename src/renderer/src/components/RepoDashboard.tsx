@@ -24,10 +24,10 @@ function waitingItems(ms: MissionView[]): WaitItem[] {
     const add = (key: string, tier: Tier, label: string, detail: string, at = m.createdAt): void => void out.push({ key: `${m.id}:${key}`, missionId: m.id, mission: m.name, tier, label, detail, at })
     for (const a of shownAgents(m)) {
       const t = agentTier(a)
-      if (t === 'error') add(a.name, 'error', 'Crashed', `${a.name} crashed`)
+      if (t === 'error') add(a.name, 'error', a.merge === 'conflict' ? 'Conflict' : 'Crashed', a.merge === 'conflict' ? `${a.name} has a merge conflict` : `${a.name} crashed`)
       else if (t === 'needs') add(a.name, 'needs', a.question ? 'Question' : 'Permission', a.question ? `${a.name} asks: ${a.question}` : `${a.name} is waiting on you for permission`)
     }
-    if (m.split?.status === 'pending') add('split', 'needs', 'Plan check', `Approve the proposed split (${m.split.workers.length} subagents)`)
+    if (m.split?.status === 'pending') add('split', 'needs', 'Plan check', `Approve the proposed split (${m.split.workers.length} workers)`)
     if (m.review?.status === 'pending') add('review', 'needs', 'Review diff', 'The mission diff waits for your review before it is integrated')
     if (m.gate && !m.gate.ok && !m.gate.running) add('gate', 'error', 'Gate failed', `${m.gate.command} failed`, m.gate.at)
     if (m.integrateError) add('integrate', 'error', 'Conflict', `Integration into the ORC branch conflicts: ${m.integrateError.files.slice(0, 2).join(', ') || m.integrateError.message}`, m.integrateError.at)

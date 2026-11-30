@@ -29,6 +29,7 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
   const [max, setMax] = useState(String(space.maxLive))
   const [parallel, setParallel] = useState(String(space.maxParallel))
   const [threshold, setThreshold] = useState(String(space.usageThreshold))
+  const [idleStop, setIdleStop] = useState(String(space.idleStopMinutes))
   const [models, setModels] = useState(toDraft(space.models))
   const [notify, setNotify] = useState(space.notifications)
   const [autoInt, setAutoInt] = useState(space.autoIntegrate)
@@ -45,7 +46,8 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
   const errors = {
     max: wholeError(max, 1, 50),
     parallel: wholeError(parallel, 1, 10),
-    threshold: wholeError(threshold, 1, 100)
+    threshold: wholeError(threshold, 1, 100),
+    idleStop: wholeError(idleStop, 0, 1440)
   }
   const valid = Object.values(errors).every((e) => e === null)
 
@@ -110,7 +112,8 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
         maxParallel: Number(parallel),
         notifications: notify,
         autoIntegrate: autoInt,
-        briefPreamble: preamble
+        briefPreamble: preamble,
+        idleStopMinutes: Number(idleStop)
       })
       onClose()
     } catch (err) {
@@ -173,6 +176,9 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                 </Field>
                 <Field id="ss-threshold" label="Pause the queue at plan usage (%)" hint="The queue waits once your 5-hour or weekly plan usage, whichever is higher, reaches this. Range 1 to 100." error={errors.threshold}>
                   <Input id="ss-threshold" type="number" inputMode="numeric" min={1} max={100} value={threshold} onChange={(e) => setThreshold(e.target.value)} aria-invalid={!!errors.threshold} aria-describedby={errors.threshold ? 'ss-threshold-error' : undefined} data-testid="usage-threshold" />
+                </Field>
+                <Field id="ss-idle" label="Auto-stop finished workers after (minutes)" hint="A worker that has merged and sits idle this long is stopped. 0 turns this off. Range 0 to 1440." error={errors.idleStop}>
+                  <Input id="ss-idle" type="number" inputMode="numeric" min={0} max={1440} value={idleStop} onChange={(e) => setIdleStop(e.target.value)} aria-invalid={!!errors.idleStop} aria-describedby={errors.idleStop ? 'ss-idle-error' : undefined} data-testid="idle-stop-minutes" />
                 </Field>
                 </div>
                 <label className="flex cursor-pointer items-start gap-2 text-sm font-medium leading-snug text-foreground">
