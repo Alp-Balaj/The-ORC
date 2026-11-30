@@ -11,3 +11,9 @@ Refs: Devin (https://mobbin.com/screens/1a6ad6ee-a724-4fe4-bfb8-0fcb80f98aeb), R
 - `…` menu (`mission-menu`): Pause/Resume mission, Open app, Stop app, Stop mission.
 - Smoke replay: `viaBar` helper; new shots header-mission-paused, header-paused-menu-open, header-ready-to-merge; 1000px no-overflow check includes the bar.
 - Merge screen text now says "Merge to main (under the tree)".
+
+## Follow-up fixes
+- Integrate is the filled button while the mission is ready to integrate (`integrateReady`); Merge to main is filled only when the ORC branch has something to merge and Integrate is not filled, so never both.
+- Removed unused `working`, `doneCount`, `runningCount` from App.tsx. The menu's Stop app item now has testid `stop-app-menu` (bar keeps `stop-app`).
+- Replay: `header-ready-to-integrate` is shot in the ready state before the merge screen opens; the Integrate check text is back to its original wording.
+- **ask-human-modal reopen path:** `QuestionModal` (on `orc-integration`) reopens through a document-level capture click listener matching `[data-testid=waiting-chip], [data-testid=question-banner]`. Both testids still exist in App.tsx (waiting chip in the header, question banner above the terminal), so the path works unchanged. It is still testid matching, not an explicit hook; a future cleanup could pass an `onReopen` prop instead.
