@@ -74,3 +74,13 @@ export function appendRecord(
   appendFileSync(file, `\n## ${heading} (${now.toISOString().slice(0, 16).replace('T', ' ')})\n\n${body.trim()}\n`)
   return file
 }
+
+/** Body of the "Corrections" section, or null when there is nothing (then omit the section).
+ *  Curated: items come from the coordinator's `corrections` list only. One line each, max 12, 300 chars. */
+export function correctionsBody(items: (string | null | undefined)[]): string | null {
+  const clean = items.map((i) => (i ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
+  if (clean.length === 0) return null
+  const shown = clean.slice(0, 12).map((i) => `- ${i.length > 300 ? i.slice(0, 299) + '…' : i}`)
+  if (clean.length > 12) shown.push(`- (+${clean.length - 12} more)`)
+  return shown.join('\n')
+}
