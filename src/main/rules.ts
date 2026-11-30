@@ -296,7 +296,7 @@ export function rememberPrompt(text: string, rules: string[]): string {
 
 export function proposeEditsPrompt(rules: string[], records: string[], n: number): string {
   const read = records.length
-    ? `Read the last ${records.length} mission record${records.length === 1 ? '' : 's'} (newest first; the records folder is readable): ${records.map((r) => `"${r}"`).join(', ')}.`
+    ? `Read the last ${records.length} mission record${records.length === 1 ? '' : 's'} (newest first; the records folder is readable): ${records.map((r) => `"${r}"`).join(', ')}. Start with each record's "## Corrections" section (what the human corrected, curated by the coordinator): repeated corrections are the best rule candidates.`
     : `There are no earlier mission records yet (asked for the last ${n}).`
   return [
     '[The ORC] The human asks you to review recent mission records and propose global rule edits.',
