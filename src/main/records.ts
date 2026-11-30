@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { formatDuration, formatTokens } from './tokens.ts'
 
@@ -92,4 +92,22 @@ export function usageBody(agents: { name: string; role?: string; tokens: number 
   const lines = [`Wall-clock: ${formatDuration(endedAt - createdAt)}`, `Tokens: ${formatTokens(total)} total (input + cache writes + output)`]
   for (const a of agents) lines.push(`- ${a.name}${a.role ? ` (${a.role})` : ''}: ${formatTokens(a.tokens)}`)
   return lines.join('\n')
+}
+
+/** The outcome a mission's record ends with (`## Outcome` section: "merged" or "stopped"), or null when none. */
+export function recordOutcome(file: string): string | null {
+  try {
+    const all = [...readFileSync(file, 'utf8').matchAll(/^## Outcome[^\n]*\n\n(\w+)/gm)]
+    return all.length ? all[all.length - 1][1] : null
+  } catch {
+    return null
+  }
+}
+
+/** Past missions of a space, newest first, as "name: outcome" lines. Never throws. */
+export function pastOutcomes(dir: string | null, limit = 10): string[] {
+  return pastRecords(dir, null, limit).map((f) => {
+    const name = basename(f, '.md').replace(/^\d{4}-\d{2}-\d{2} - /, '')
+    return `${name}: ${recordOutcome(f) ?? 'no outcome recorded'} (record ${f})`
+  })
 }
