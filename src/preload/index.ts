@@ -58,6 +58,7 @@ const api = {
   sendBack: (id: string, agent: string, note: string): Promise<void> => ipcRenderer.invoke('missions:send-back', id, agent, note),
   workerDiff: (id: string, agent: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:worker-diff', id, agent),
   missionDiff: (id: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:diff', id),
+  integrationDiff: (id: string, n: number): Promise<DiffView | null> => ipcRenderer.invoke('missions:integration-diff', id, n),
   runGate: (id: string): Promise<void> => ipcRenderer.invoke('missions:run-gate', id),
   requestChanges: (id: string, agent: string, note: string): Promise<void> => ipcRenderer.invoke('missions:request-changes', id, agent, note),
   sendVerifierFindings: (id: string, agent: string | null): Promise<void> => ipcRenderer.invoke('missions:send-verifier-findings', id, agent),

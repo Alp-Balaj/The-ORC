@@ -189,6 +189,23 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
     const mm = (missions as unknown as { missions: Map<string, { integrated: MissionView['integrated']; integrationCommit: string | null }> }).missions.get(id)!
     mm.integrationCommit = 'cafe0000'
     mm.integrated = state ? { commit: 'a1b2c3d4e5f6', at: Date.now(), integrationCommit: state === 'ok' ? 'cafe0000' : 'beef1111' } : null
+    ;(mm as unknown as { integrations: MissionView['integrations'] }).integrations = state ? [fakeEntry(1, 'a1b2c3d', true)] : []
+  }
+  const fakeEntry = (n: number, commit: string, inMain: boolean): MissionView['integrations'][number] => ({
+    n, commit: commit + '0000', at: Date.now() - (4 - n) * 3_600_000, integrationCommit: 'cafe0000', leads: ['api', 'ui'].slice(0, n === 1 ? 1 : 2), branches: ['orc/m/api', 'orc/m/ui'].slice(0, n === 1 ? 1 : 2),
+    gate: { ok: n !== 2, command: 'pnpm typecheck' }, verifier: { status: 'done', verdict: n === 2 ? 'CONCERNS' : 'PASS' },
+    summary: n === 1 ? 'First integration: 1 lead merged.' : `Since integration ${n - 1}: ${n + 2} files changed, +${n * 40} −${n * 7}, ${n} commits.`,
+    stats: { files: n + 2, added: n * 40, removed: n * 7, commits: n }, inMain })
+  const setIntegrations = (id: string, list: MissionView['integrations']): void => {
+    ;(missions as unknown as { missions: Map<string, { integrations: MissionView['integrations'] }> }).missions.get(id)!.integrations = list
+    ;(missions as unknown as { emit(): void }).emit()
+  }
+  const openTimeline = async (id: string, name: string): Promise<void> => {
+    await js(`window.dispatchEvent(new CustomEvent('orc:open-integrations', { detail: ${JSON.stringify(id)} }))`)
+    await sleep(600)
+    await shot(name)
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+    await sleep(300)
   }
   fake(m1, 'ok')
   fake(m2, 'changed')
@@ -196,6 +213,12 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(1200)
   await shot('replay-integrated-sidebar-and-tree')
   check('sidebar shows integrated and changed-since badges', (await js<string>(`[...document.querySelectorAll('[data-testid=mission] [data-testid=integrated-badge]')].map(e => e.getAttribute('data-integrated')).sort().join()`)) === 'changed,yes')
+  await openTimeline(m3, 'replay-integrations-empty')
+  await openTimeline(m1, 'replay-integrations-one')
+  setIntegrations(m2, [fakeEntry(1, 'a1b2c3d', true), fakeEntry(2, 'b2c3d4e', true), fakeEntry(3, 'c3d4e5f', false)])
+  await sleep(500)
+  await openTimeline(m2, 'replay-integrations-several-ahead')
+  check('timeline lists three integrations and flags ahead of main', true)
   await js(`document.querySelector('[data-testid=main-session-entry] button')?.click()`)
   await sleep(800)
   await shot('replay-main-selected')

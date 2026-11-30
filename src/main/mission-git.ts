@@ -482,6 +482,9 @@ export async function landOrcMerge(repo: string, mission: string, main: string, 
   return r
 }
 
+/** base...head, for the integration history. */
+export const diffRange = rangeDiff
+
 /** Everything the ORC branch would bring to `main`. */
 export async function orcDiff(repo: string, main: string): Promise<CombinedDiff> {
   const exists = (await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${OrcBranch}`], { allowFail: true })).code === 0

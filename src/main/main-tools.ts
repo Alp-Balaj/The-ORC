@@ -66,7 +66,7 @@ export function missionsSummary(views: MissionView[]): string {
     const where = `${m.name} (${m.repoPath})`
     if (m.integrateError) waiting.push(`${where}: integration into the ORC branch failed: ${m.integrateError.message}`)
     if (m.split?.status === 'pending') waiting.push(`${where}: the split waits for the human's approval`)
-    if (m.integrated && !m.mergedToMain) waiting.push(`${where}: on the ORC branch, ready for Merge to main`)
+    if (m.integrated && !m.mergedToMain) { const l = m.integrations[m.integrations.length - 1]; waiting.push(`${where}: on the ORC branch (${m.integrations.length} integration${m.integrations.length === 1 ? '' : 's'}, latest #${l?.n ?? 1} ${(l?.commit ?? m.integrated.commit).slice(0, 8)}), ready for Merge to main`) }
     if (m.mergedToMain) done.push(`${where}: merged to main`)
     else if (m.readyHold) running.push(`${where}: held (${m.readyHold.reason ?? 'more requests expected'})`)
     if (m.state === 'stopped' && !m.mergedToMain) done.push(`${where}: stopped`)
