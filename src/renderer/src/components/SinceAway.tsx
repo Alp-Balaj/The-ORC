@@ -66,7 +66,7 @@ export function SinceAway({ missions, onSelect }: { missions: MissionView[]; onS
   }
 
   return (
-    <div className="col-span-full flex min-w-0 shrink-0 flex-col gap-1 border-b bg-panel px-3 py-1.5 text-xs" data-testid="since-away" role="status">
+    <div className="flex min-w-0 shrink-0 flex-col gap-1 border-b bg-panel px-3 py-1.5 text-xs" data-testid="since-away" role="status">
       <div className="flex min-w-0 items-center gap-2">
         <Clock className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 truncate">
