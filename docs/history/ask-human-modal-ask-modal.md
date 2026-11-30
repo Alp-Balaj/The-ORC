@@ -17,5 +17,18 @@
 ## Replay
 `src/main/smoke-replay.ts`: the coordinator question gets options and post-api asks a second one. The replay sets `localStorage['orc.questionModal']='off'` (the modal honours it) so its other clicks are not blocked, then turns it on for: open "1 of 2" (screenshots `ask-modal-open-1-of-2`, `-2-of-2`), snooze leaves the chip, chip click reopens, answered-elsewhere advances. Run: `ORC_SMOKE_OUT=<dir> ORC_SMOKE_SCENARIO=replay node_modules/.bin/electron .` (`ORC_SMOKE_FAKE` alone does not run the replay).
 
-## Mobbin / 21st.dev
-Not consulted: the MCP tools were not usable in this session, and the modal reuses the app's existing dialog panel, buttons and tokens. Note this gap if a design review is wanted.
+
+## Research brief (Mobbin + 21st.dev, done after the first build)
+**What most examples do.** Question modals are small centred cards with a bold title, a short source line, the question, and a right-aligned Cancel + primary footer; the "queue" is a step indicator (dots or "1 / 3") with Back/Next. Permission prompts name the requester first ("Okta is requesting permission…") and offer Allow / Cancel.
+- Dribbble confirm dialog (icon + title, right-aligned Cancel/Remove): https://mobbin.com/screens/04252e8e-db16-401b-aef1-8c1519875a34
+- Gorgias one-question step (full-width stacked answer buttons, Back link): https://mobbin.com/screens/9c27752f-c050-480e-8bd2-ee67553791ee
+- Wrike quick-questions modal (step dots, Next, selectable option tiles): https://mobbin.com/screens/a9c0b0d0-3b5a-4fb0-a854-814d89bb16c6
+- Dovetail/Okta "is requesting permission" prompt (requester named in the title): https://mobbin.com/sites/sections/ebe1287a-44a2-4c64-8ffb-b08a3453cafe
+- Beside approval cards (a free-text-less A/B choice with a one-line consequence): https://mobbin.com/sites/sections/8c952434-ed6c-48de-9701-9b6136816782
+- Framer "1 / 3" Back/Next pager: https://mobbin.com/sites/sections/34b01d8c-b4f6-4707-96d0-90ded5ae33cb
+
+**What the best did differently.** Gorgias/Wrike give each option a full-width, left-aligned target (long answers stay readable, easy to hit); Okta puts who is asking in the title.
+
+**Direction chosen.** Title "Question from <session>" with the mission as the source line; options stacked full-width and wrapping (previously a wrapping row); the snooze button is worded "Answer later" (says the question is kept) beside Send; "1 of N" with prev/next kept (compact, fits a header, Esc/arrows). No step dots: N is the number of unrelated questions, not a flow.
+
+**21st.dev.** Free `search` only: Modal Dialog https://21st.dev/@boardui/components/modal, Alert Dialog https://21st.dev/@shadcn/components/alert-dialog, Stepper https://21st.dev/@originui/components/stepper. Nothing fetched: the app already has `dialogPanel` + `Button` in the same shadcn style, so these confirm the structure but add no code.

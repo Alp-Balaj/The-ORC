@@ -122,7 +122,7 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
         <div className="flex items-center gap-2 border-b border-needs/35 bg-needs/10 px-4 py-2.5">
           <MessagesSquare className="size-4 shrink-0 text-needs" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold" data-testid="question-modal-from">{cur.session} is asking you</div>
+            <div className="truncate text-[13px] font-semibold" data-testid="question-modal-from">Question from {cur.session}</div>
             <div className="truncate text-xs text-muted-foreground">{cur.missionName}</div>
           </div>
           {n > 1 && (
@@ -137,16 +137,16 @@ export function QuestionModal({ missions }: { missions: MissionView[] }): React.
         <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-3 text-sm" data-testid="question-modal-text">{cur.question}</div>
         <div className="flex flex-col gap-2 border-t px-4 py-3">
           {cur.options.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-col gap-1.5">
               {cur.options.map((o) => (
-                <Button key={o} size="sm" variant="outline" className="max-w-full truncate" data-testid="question-modal-option" onClick={() => answer(o)}>{o}</Button>
+                <Button key={o} size="sm" variant="outline" className="h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left" data-testid="question-modal-option" onClick={() => answer(o)}>{o}</Button>
               ))}
             </div>
           )}
           <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); answer(text) }}>
             <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type your own answer" aria-label="Your answer" data-testid="question-modal-input" />
             <Button type="submit" size="sm" disabled={!text.trim()} data-testid="question-modal-send">Send</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => snooze(queue.map((q) => q.key))} data-testid="question-modal-snooze">Later</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => snooze(queue.map((q) => q.key))} data-testid="question-modal-snooze">Answer later</Button>
           </form>
         </div>
       </div>
