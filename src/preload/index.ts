@@ -2,6 +2,7 @@ import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest } from '../shared/types.ts'
 import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
+import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
 
 export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
 
@@ -121,6 +122,9 @@ const api = {
   historyList: (repo: string): Promise<HistoryList> => ipcRenderer.invoke('history:list', repo),
   historyRead: (repo: string, file: string): Promise<HistoryDetail | null> => ipcRenderer.invoke('history:read', repo, file),
   historySearch: (repo: string, query: string): Promise<HistoryHit[]> => ipcRenderer.invoke('history:search', repo, query),
+  /** Overview screen: read-only git log of the repo (paged) and one commit's files and trailers. */
+  overviewLog: (repo: string, skip: number, limit: number): Promise<OverviewLog> => ipcRenderer.invoke('overview:log', repo, skip, limit),
+  overviewCommit: (repo: string, sha: string): Promise<OverviewCommitDetail> => ipcRenderer.invoke('overview:commit', repo, sha),
   replay: (id: string): Promise<string> => ipcRenderer.invoke('terminal:replay', id),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   copyText: (text: string): void => clipboard.writeText(text),
