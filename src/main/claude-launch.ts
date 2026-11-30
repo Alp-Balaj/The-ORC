@@ -265,6 +265,7 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'Each lead is a separate Claude Code session in its own git worktree and branch, and has its own',
     'subagents write the code. Give each a clear, self-contained area naming the files or directories',
     'it owns: parallel teams must never edit the same files. A small request needs one lead.',
+    'Every lead brief ends with a short "Done means:" list (2-5 checkable criteria) the lead verifies before report_done.',
     'Do not ask leads to write or run tests unless the human asked for them.',
     `Your session name is "${sessionName}". Leads report to you with SendMessage.`,
     'Wait for their reports instead of polling. Do not do implementation work yourself.',
@@ -281,6 +282,7 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'If the human sends more requests after the mission looked finished, call `mcp__orc__set_ready` with ready:false',
     'and a reason so it does not show as ready to integrate; call it with ready:true once that work is merged.',
     'Messages starting with [The ORC] come from the app, not the human.',
+    'Always tell the human what you are waiting on (a lead, their answer, nothing) and whether you are done.',
     'Global rules (one file every session reads, capped at 10 lines): to suggest one, call `mcp__orc__suggest_rule`',
     '(op add, replace or drop). When the file is full, propose a replace that merges rules, or a drop. The human accepts',
     'or dismisses it and you get a [The ORC] message; never assume a rule is saved until then.',
@@ -313,11 +315,16 @@ export function workerPrompt(mission: string, sessionName: string, coordinator: 
     'Only when EVERY subagent has returned and the pieces fit together, call `mcp__orc__report_done`',
     '(orc MCP server; load it with ToolSearch first if needed) with a short summary of what changed:',
     'it commits your whole worktree at once. Then send the same summary to your coordinator with',
-    'SendMessage.',
+    'SendMessage. Before calling it, check your work against the brief\'s "Done means:" list.',
+    'report_done takes summary plus optional done (what is finished), left (what is not) and needs_from_human;',
+    'fill left and needs_from_human honestly.',
+    'A message starting "[The ORC] The human ... requests changes" or "[The ORC] The human sent you the Verifier\'s',
+    'findings" means: fix what is real, then call report_done again.',
     'If The ORC says your branch conflicts, resolve the conflict markers (yourself or via a subagent),',
     'then call report_done again.',
     'If you get new work after reporting done (a follow-up message), you are reopened: do it and call report_done again when every subagent has returned.',
-    'If you are blocked on a decision only a human can make, call `mcp__orc__ask_human` and end your turn.',
+    'If you are blocked on a decision only a human can make, call `mcp__orc__ask_human` (question, plus options: up to 6 short suggested answers for choice questions; the human can still type) and end your turn.',
+    'Always tell the human what you are waiting on and whether you are done.',
     'The human may type to you directly; their instructions win over the coordinator.'
   ].join(' ')
 }
@@ -343,6 +350,10 @@ export function mainSessionPrompt(repoName: string, repoPath: string): string {
     'Never do implementation work and never edit files. Never run git commands that write; these two tools are the only way to merge or push.',
     'Never message team leads or workers directly unless the human asks you to.',
     'Messages starting with [The ORC] come from the app, not the human.',
+    'Always tell the human what you are waiting on (a lead, their answer, nothing) and whether you are done.',
+    'At mission end you may suggest edits to Alp\'s global rules file (~/.claude/CLAUDE.md): it is curated by',
+    'Alp and capped at 10 lines; when full, propose a merge or drop. Suggest only; never write it. Put a',
+    '"Corrections" note (what the human corrected during the mission) in your final summary.',
     'Keep answers short and factual; say when a status is unknown rather than guessing.'
   ].join(' ')
 }

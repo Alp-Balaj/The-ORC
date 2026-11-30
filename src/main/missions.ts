@@ -11,10 +11,14 @@ import type { TerminalHost } from './terminals.ts'
 import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
-import { appendRecord, correctionsBody, pastRecords, recordPath } from './records.ts'
+import { appendRecord, correctionsBody, pastRecords, recordPath, usageBody } from './records.ts'
 
 /** Silence (no hook at all) after which a lead background-task counter is considered stuck and reset. */
 const WAITING_STALE_MS = 15 * 60_000
+
+/** Minutes before the stuck-lead detector flags a lead idle without a report / waiting on the human. */
+const StuckIdleMin = 10
+const StuckWaitingMin = 20
 
 interface Agent extends AgentView {
   token: string
@@ -186,7 +190,7 @@ export class Missions implements ControlHandlers {
   constructor(terminals: TerminalHost, changed: (missions: MissionView[]) => void) {
     this.terminals = terminals
     this.changed = changed
-    setInterval(() => this.checkIdleStops(), 60_000).unref?.()
+    setInterval(() => { this.checkIdleStops(); this.checkStuck() }, 60_000).unref?.()
   }
 
   /** Minutes a finished, merged lead may sit idle before The ORC stops it (0 = never).
@@ -210,6 +214,30 @@ export class Missions implements ControlHandlers {
         this.endAgent(m, a, 'orc', `stopped: idle ${minutes} min after its work was merged`)
       }
     }
+  }
+
+  /** Flags leads that sit idle without reporting, or wait on the human, for too long. Clears the
+   *  flag as soon as the lead moves. The notifier turns a new flag into a desktop notice. */
+  checkStuck(now = Date.now()): void {
+    let changed = false
+    for (const m of this.missions.values()) {
+      for (const a of m.agents.values()) {
+        let reason: string | null = null
+        let since = a.lastActivityAt
+        if (m.state === 'running' && !m.paused && a.role === 'worker' && !a.shutDown && !a.inTurn) {
+          const mins = Math.floor((now - a.lastActivityAt) / 60_000)
+          if (a.status === 'needs-you' && mins >= StuckWaitingMin) reason = a.question ? `waiting ${mins} min for your answer` : `waiting ${mins} min for your approval`
+          else if (a.status === 'idle' && !a.doneSummary && mins >= StuckIdleMin) reason = `idle ${mins} min without reporting`
+        }
+        if (!reason) {
+          if (a.stuck) { a.stuck = null; changed = true }
+        } else if (a.stuck?.reason.replace(/\d+ min/, '') !== reason.replace(/\d+ min/, '')) {
+          a.stuck = { since, reason }
+          changed = true
+        }
+      }
+    }
+    if (changed) this.emit()
   }
 
   /** Who is calling an MCP tool: its role, space and mission. */
@@ -421,9 +449,11 @@ export class Missions implements ControlHandlers {
     )
   }
 
-  reportDone(callerTerminal: string, summary: string): void {
+  reportDone(callerTerminal: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): void {
     const a = this.byTerminal.get(callerTerminal)
-    this.update(callerTerminal, { status: 'done', activity: 'reported done', doneSummary: summary, question: null, waitingOn: null })
+    const clean = (t?: string): string | null => t?.trim() || null
+    const report = { done: clean(extra?.done) ?? summary, left: clean(extra?.left), needsFromHuman: clean(extra?.needsFromHuman) }
+    this.update(callerTerminal, { status: 'done', activity: 'reported done', doneSummary: summary, report, question: null, questionOptions: null, stuck: null, waitingOn: null })
     if (!a) return
     const mission = this.missions.get(a.missionId)!
     this.feed(mission, { kind: 'done', from: a.name, to: a.parent, text: oneLine(summary) })
@@ -431,7 +461,7 @@ export class Missions implements ControlHandlers {
       this.gitWork = this.gitWork.then(() => this.finishMerger(mission, a, summary)).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
       return
     }
-    if (a.role === 'worker') this.record(mission, `Report from ${a.name}`, summary)
+    if (a.role === 'worker') this.record(mission, `Report from ${a.name}`, [summary, report.left ? `Left: ${report.left}` : '', report.needsFromHuman ? `Needs from human: ${report.needsFromHuman}` : ''].filter(Boolean).join('\n\n'))
     // The app commits for the agent (agents never commit). Runs after the tool replies.
     if (a.role === 'worker') this.gitWork = this.gitWork.then(() => this.afterDone(mission, a, summary)).catch((err) => this.orcNote(mission, `git error after ${a.name}'s report: ${String(err)}`))
   }
@@ -519,6 +549,37 @@ export class Missions implements ControlHandlers {
     a.merge = 'committed'
     this.feed(mission, { kind: 'orc', from: 'you', to: a.name, text: `sent back: ${oneLine(note)}` })
     this.deliver(a, `[The ORC] The human reviewed your diff and sent it back: ${note}. Make the changes, then call report_done again.`)
+  }
+
+  /** Request changes: tell a lead what to change after reading its report/diff. Works in review
+   *  (same as sendBack) and after the lead reported done or merged (it is reopened). */
+  requestChanges(missionId: string, agentName: string, note: string): void {
+    const mission = this.missions.get(missionId)
+    const a = mission?.agents.get(agentName)
+    if (!mission || !a || !note.trim()) return
+    if (a.merge === 'review') return this.sendBack(missionId, agentName, note)
+    this.feed(mission, { kind: 'orc', from: 'you', to: a.name, text: `requested changes: ${oneLine(note)}` })
+    this.deliver(a, `[The ORC] The human reviewed your work and requests changes: ${note}. Make the changes, then call report_done again.`)
+  }
+
+  /** Sends the Verifier's report to a lead (default: the coordinator). A button, never automatic. */
+  sendVerifierFindings(missionId: string, agentName: string | null): void {
+    const mission = this.missions.get(missionId)
+    const v = mission?.verifier
+    if (!mission || !v || v.status === 'running' || !v.report.trim()) return
+    const a = (agentName ? mission.agents.get(agentName) : null) ?? [...mission.agents.values()].find((x) => x.role === 'coordinator')
+    if (!a) return
+    this.feed(mission, { kind: 'orc', from: 'you', to: a.name, text: 'sent the Verifier findings' })
+    this.deliver(a, `[The ORC] The human sent you the Verifier's findings. Fix what is real, tell the human what you decided on the rest, then call report_done again:\n${v.report.slice(0, 3000)}`)
+  }
+
+  /** An answer button on an ask_human question: typed into the agent's session as the human. */
+  answerQuestion(missionId: string, agentName: string, answer: string): void {
+    const a = this.missions.get(missionId)?.agents.get(agentName)
+    if (!a || a.status === 'exited' || !answer.trim()) return
+    const line = answer.replace(/\s+/g, ' ').trim()
+    this.terminals.write(a.terminalId, line)
+    setTimeout(() => this.terminals.write(a.terminalId, '\r'), 300)
   }
 
   async workerDiff(missionId: string, agentName: string): Promise<DiffView | null> {
@@ -882,6 +943,7 @@ export class Missions implements ControlHandlers {
     for (const m of done) {
       m.mergedToMain = { commit: r.commit, at }
       this.record(m, `Merged into ${main}`, `With the ORC branch, commit \`${r.commit}\`.\n\nSessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
+      this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
       this.feed(m, { kind: 'main', from: 'you', to: null, text: `merged into ${main} at ${r.commit.slice(0, 8)}`, status: 'ok' })
     }
     // Legacy missions stacked on a branch that is about to be deleted: its content is in main now.
@@ -993,9 +1055,9 @@ export class Missions implements ControlHandlers {
     this.feed(mission, { kind: 'stopped', from: by, to: a.name, text })
   }
 
-  askHuman(callerTerminal: string, question: string): void {
+  askHuman(callerTerminal: string, question: string, options?: string[]): void {
     const a = this.byTerminal.get(callerTerminal)
-    this.update(callerTerminal, { status: 'needs-you', activity: 'asked you a question', question, waitingOn: 'question', pendingQuestion: question })
+    this.update(callerTerminal, { status: 'needs-you', activity: 'asked you a question', question, questionOptions: options?.length ? options : null, waitingOn: 'question', pendingQuestion: question })
     if (a) this.feed(this.missions.get(a.missionId)!, { kind: 'question', from: a.name, to: 'you', text: oneLine(question) })
   }
 
@@ -1936,7 +1998,10 @@ function agentView(a: Agent): AgentView {
     sessionId: a.sessionId,
     terminalId: a.terminalId,
     question: a.question,
+    ...(a.questionOptions ? { questionOptions: a.questionOptions } : {}),
     doneSummary: a.doneSummary,
+    ...(a.report ? { report: a.report } : {}),
+    ...(a.stuck ? { stuck: a.stuck } : {}),
     tokens: a.tokens,
     contextTokens: a.contextTokens,
     startedAt: a.startedAt,
