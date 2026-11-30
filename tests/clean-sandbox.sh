@@ -22,6 +22,6 @@ for d in "$sandbox"/.orc/worktrees/smoke-*/ "$sandbox"/.orc/worktrees/smoke-*/*/
   grep -qF "$(cygpath -m "$d" 2>/dev/null || echo "$d")" <<<"$registered" || rm -rf "$d"
 done
 # for-each-ref patterns match whole path components, so list under orc/ and filter.
-git -C "$sandbox" for-each-ref --format='%(refname:short)' refs/heads/orc/ refs/heads/integration/ | grep -E '^(orc|integration)/smoke-' | while read -r b; do
+git -C "$sandbox" for-each-ref --format='%(refname:short)' refs/heads/orc/ refs/heads/integration/ refs/heads/mission/ | grep -E '^(orc|integration|mission)/smoke-' | while read -r b; do
   git -C "$sandbox" branch -D "$b" >/dev/null
 done

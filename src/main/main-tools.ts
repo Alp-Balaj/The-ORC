@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { MainConfirmRequest, MainToolSettings, MissionView } from '../shared/types.ts'
-import { settledStatus } from '../shared/types.ts'
 import { renameOver } from './rename-over.ts'
 
 /** Confirmations the main session's tools (merge_to_main, push) wait on. The oldest pending request
@@ -75,14 +74,10 @@ export function missionsSummary(views: MissionView[]): string {
       const line = `${a.sessionName} (${where}): ${a.question ? `asks "${a.question}"` : a.activity || a.status}`
       if (a.status === 'needs-you' || a.question) waiting.push(line)
       else if (a.exitKind === 'crashed') waiting.push(`${a.sessionName} (${where}): crashed${a.exitCode != null ? ` (exit ${a.exitCode})` : ''}`)
-      else if (a.merge === 'conflict') waiting.push(`${a.sessionName} (${where}): conflicts with merged work`)
       else if (a.status === 'working' || a.status === 'starting') running.push(line)
       else if (a.status === 'exited') continue
-      else {
-        const s = settledStatus({ subagents: a.status === 'waiting' ? 1 : 0, doneSummary: a.doneSummary, merge: a.merge })
-        if (s === 'waiting') running.push(line)
-        else done.push(line)
-      }
+      else if (a.role === 'coordinator' || !a.doneSummary) running.push(line)
+      else done.push(line)
     }
   }
   const section = (title: string, lines: string[]): string => [title, ...(lines.length ? lines.map((l) => `- ${l}`) : ['- (none)'])].join('\n')

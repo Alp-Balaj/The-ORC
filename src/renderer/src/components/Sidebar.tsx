@@ -113,12 +113,12 @@ function NewMissionForm({ space, spaceView, onStarted, onCancel }: {
       </label>
       <label className="block space-y-1">
         <span className="text-[12px] font-medium text-foreground">Merge check</span>
-        <NativeSelect value={gating} onChange={(e) => setGating(e.target.value as Gating)} title="When a finished team's work merges into the mission's integration branch" data-testid="gating-select">
+        <NativeSelect value={gating} onChange={(e) => setGating(e.target.value as Gating)} title="Whether you approve the mission's diff before it is integrated into the ORC branch" data-testid="gating-select">
           <option value="none">No check: auto-merge (fastest)</option>
           <option value="plan">Plan check: approve the split, then auto-merge</option>
-          <option value="checkpointed">Checkpointed: review every team's diff</option>
+          <option value="checkpointed">Checkpointed: review the mission diff</option>
         </NativeSelect>
-        <span className="block text-[11px] text-faint">Decides whether you approve a team's work before it lands on the mission branch.</span>
+        <span className="block text-[11px] text-faint">Decides whether you approve the mission's diff before it lands on the ORC branch.</span>
       </label>
       <ModelFields draft={models} onChange={setModels} inherited={spaceView?.models} />
       <div className="flex gap-1.5 pt-0.5">

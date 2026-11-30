@@ -12,16 +12,14 @@ const events: string[] = []
 const calls: string[] = []
 const server = new ControlServer({
   agentForToken: (t) => (t === 'probe-token' ? 'probe' : null),
-  spawnAgent: async () => 'not in probe',
   reportDone: (_c, s) => { calls.push(`report_done: ${s}`) },
   askHuman: () => {},
-  stopAgent: () => 'stopped',
   proposeSplit: () => 'pending',
   hookEvent: (_c, e) => { events.push(e.hook_event_name + (e.tool_name ? `(${e.tool_name})` : '')); return null }
 })
 const port = await server.listen()
 const args = claudeArgs({
-  sessionName: 'orc-probe/worker',
+  sessionName: 'orc-probe/coordinator',
   sessionId: randomUUID(),
   token: 'probe-token',
   controlPort: port,

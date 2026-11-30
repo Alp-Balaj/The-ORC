@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, Check, Compass, GitBranch, History, Play } from 'lucide-react'
 import { shownAgents, type MainSessionView, type MissionView, type QueueItem, type QueueView, type SpaceView } from '../../../shared/types'
 import { agentTier, missionAttention, tierBg, type Tier } from '../lib/attention'
+import { missionReady } from '../lib/ready'
 import { ago, cn, formatTokens } from '../lib/utils'
 import { StatusDot, statusLabel } from './AgentCard'
 import { DetailPanel, type Selection } from './overview/DetailPanel'
@@ -23,14 +24,14 @@ function waitingItems(ms: MissionView[]): WaitItem[] {
     const add = (key: string, tier: Tier, label: string, detail: string, at = m.createdAt): void => void out.push({ key: `${m.id}:${key}`, missionId: m.id, mission: m.name, tier, label, detail, at })
     for (const a of shownAgents(m)) {
       const t = agentTier(a)
-      if (t === 'error') add(a.name, 'error', a.merge === 'conflict' ? 'Conflict' : 'Crashed', a.merge === 'conflict' ? `${a.name} has a merge conflict` : `${a.name} crashed`)
+      if (t === 'error') add(a.name, 'error', 'Crashed', `${a.name} crashed`)
       else if (t === 'needs') add(a.name, 'needs', a.question ? 'Question' : 'Permission', a.question ? `${a.name} asks: ${a.question}` : `${a.name} is waiting on you for permission`)
-      else if (t === 'ready') add(a.name, 'ready', 'Ready to review', `${a.name} finished; review and merge its work`)
     }
-    if (m.split?.status === 'pending') add('split', 'needs', 'Plan check', `Approve the proposed split (${m.split.workers.length} workers)`)
+    if (m.split?.status === 'pending') add('split', 'needs', 'Plan check', `Approve the proposed split (${m.split.workers.length} subagents)`)
+    if (m.review?.status === 'pending') add('review', 'needs', 'Review diff', 'The mission diff waits for your review before it is integrated')
     if (m.gate && !m.gate.ok && !m.gate.running) add('gate', 'error', 'Gate failed', `${m.gate.command} failed`, m.gate.at)
     if (m.integrateError) add('integrate', 'error', 'Conflict', `Integration into the ORC branch conflicts: ${m.integrateError.files.slice(0, 2).join(', ') || m.integrateError.message}`, m.integrateError.at)
-    else if (m.verifier && !m.mergedToMain && !m.integrated && m.agents.length > 0 && m.agents.every((a) => a.status === 'done' || a.status === 'exited') && m.merged.length > 0) add('integrate-ready', 'ready', 'Ready to integrate', `${m.merged.length} merged into the mission branch`)
+    else if (missionReady(m)) add('integrate-ready', 'ready', 'Ready to integrate', 'Its coordinator is idle and has committed work')
   }
   const rank: Record<Tier, number> = { error: 0, needs: 1, ready: 2, working: 3, done: 4 }
   return out.sort((a, b) => rank[a.tier] - rank[b.tier] || b.at - a.at)

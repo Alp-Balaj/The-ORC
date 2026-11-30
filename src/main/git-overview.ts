@@ -29,6 +29,7 @@ function classify(name: string): OverviewRef['kind'] {
   const bare = name.replace(/^origin\//, '')
   if (bare === 'main' || bare === 'master') return 'main'
   if (bare === 'orc' || bare === 'orc-integration' || bare.startsWith('integration/')) return 'orc'
+  if (bare.startsWith('mission/')) return 'mission'
   if (bare.startsWith('orc/')) return bare.split('/').length >= 3 ? 'lead' : 'mission'
   return 'other'
 }

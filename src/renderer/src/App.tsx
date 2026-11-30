@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CircleCheck, GitMerge, Loader2, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
+import { AlertTriangle, CircleCheck, Eye, GitMerge, Loader2, MessagesSquare, MonitorPlay, PanelLeft, Pause, Play, RotateCcw, Square, TerminalSquare, X } from 'lucide-react'
 import { isMainSessionTerminal, missionFailure, shownAgents, type AgentView, type AppRunView, type MainSessionView, type MissionView, type SpaceView } from '../../shared/types'
 import { CommandPalette } from './components/CommandPalette'
 import { Banner } from './components/Banner'
@@ -103,8 +103,8 @@ export function App(): React.JSX.Element {
   const [missionId, setMissionId] = useState<string | null>(null)
   const [terminalId, setTerminalId] = useState<string | null>(null)
   const [showMessages, setShowMessages] = useState(true)
-  const [view, setView] = useState<'terminal' | 'merge' | 'main-merge' | 'app' | { review: string }>('terminal')
-  // The app being built, running from one mission's integration branch (one at a time).
+  const [view, setView] = useState<'terminal' | 'merge' | 'main-merge' | 'app' | 'review'>('terminal')
+  // The app being built, running from one mission's worktree (one at a time).
   const [appRun, setAppRun] = useState<AppRunView | null>(null)
   const [appBusy, setAppBusy] = useState(false)
   // Why the last start failed (IPC rejected); cleared on the next start.
@@ -223,23 +223,19 @@ export function App(): React.JSX.Element {
     () => missions.find((m) => m.id === missionId) ?? missions[missions.length - 1] ?? null,
     [missions, missionId]
   )
-  // A removed (exited) worker's terminal falls back to the coordinator's.
+  // A removed (exited) agent's terminal falls back to the coordinator's.
   const shown = useMemo(() => (mission ? shownAgents(mission) : []), [mission])
   // The main session's graph: it at the top, every mission's coordinator under it (live: missions push).
   const mainGraph = useMemo<AgentView[]>(() => {
-    const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'merge' | 'conflictFiles' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, merge: null, conflictFiles: [], branch: null, cwd: '' }
+    const blank: Pick<AgentView, 'lastInstructionBy' | 'lastInstructionAt' | 'task' | 'question' | 'doneSummary' | 'tokens' | 'contextTokens' | 'branch' | 'cwd'> = { lastInstructionBy: null, lastInstructionAt: null, task: '', question: null, doneSummary: null, tokens: 0, contextTokens: 0, branch: null, cwd: '' }
     const root: AgentView = { ...blank, name: 'main', sessionName: main?.sessionName ?? 'orc-main', role: 'coordinator', parent: null, status: !main || main.status === 'off' ? 'exited' : main.status, inTurn: false, activity: main?.activity ?? '', sessionId: '', terminalId: mainTid, startedAt: 0 }
-    // Each mission's coordinator under main, its shown workers under their parent (the coordinator or a lead).
+    // Each mission's coordinator under main, its shown merge agent (while it runs) under the coordinator.
     // Keyed by sessionName: short agent names repeat across missions.
     const coords = missions.filter((m) => m.repoPath === mainRoot).flatMap((m) => {
       const coord = m.agents.find((a) => a.role === 'coordinator')
-      const session = new Map(m.agents.map((a) => [a.name, a.sessionName]))
       const tops = m.agents.filter((a) => a.role === 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: 'main' }))
-      // A worker whose parent is no longer shown (a dismissed lead) hangs off the coordinator instead.
-      const shown = coord ? shownAgents(m) : []
-      const shownSessions = new Set(shown.map((a) => a.sessionName))
-      const workers = coord ? shown.filter((a) => a.role !== 'coordinator').map((a) => { const p = session.get(a.parent ?? ''); return { ...a, name: a.sessionName, parent: p && shownSessions.has(p) ? p : coord.sessionName } }) : []
-      return [...tops, ...workers]
+      const others = coord ? shownAgents(m).filter((a) => a.role !== 'coordinator').map((a) => ({ ...a, name: a.sessionName, parent: coord.sessionName })) : []
+      return [...tops, ...others]
     })
     return [root, ...coords]
   }, [missions, main, mainRoot, mainTid])
@@ -258,22 +254,6 @@ export function App(): React.JSX.Element {
     const c = mission?.agents.find((a) => a.role === 'coordinator')
     return st && c ? { [c.name]: st } : {}
   }, [mission])
-  // Which missions' workers are folded under their coordinator: finished missions start folded, running ones open.
-  // A user's click overrides the default until the app restarts.
-  const [mainFolds, setMainFolds] = useState<Record<string, boolean>>({})
-  const mainCollapsed = useMemo(() => {
-    const folded = new Set<string>()
-    for (const m of missions) {
-      if (m.repoPath !== mainRoot) continue
-      const coord = m.agents.find((a) => a.role === 'coordinator')
-      if (coord && (mainFolds[coord.sessionName] ?? m.state !== 'running')) folded.add(coord.sessionName)
-    }
-    return folded
-  }, [missions, mainRoot, mainFolds])
-  const toggleMainFold = useCallback((name: string): void => {
-    setMainFolds((prev) => ({ ...prev, [name]: !mainCollapsed.has(name) }))
-  }, [mainCollapsed])
-  const mainCollapse = useMemo(() => ({ collapsed: mainCollapsed, onToggle: toggleMainFold }), [mainCollapsed, toggleMainFold])
   const agent = shown.find((a) => a.terminalId === terminalId) ?? shown.find((a) => a.role === 'coordinator') ?? null
 
   useEffect(() => {
@@ -331,8 +311,8 @@ export function App(): React.JSX.Element {
   const runTitle = !space?.runCommand
     ? 'No run command set. Open Space settings (the gear beside this repo in the sidebar) and enter one under Run command.'
     : appRun?.status === 'running' && appRun.missionId !== mission?.id
-      ? `Stops ${appRun.missionName}'s app, then runs "${space.runCommand}" from this mission's integration branch`
-      : `Runs "${space.runCommand}" from this mission's integration branch`
+      ? `Stops ${appRun.missionName}'s app, then runs "${space.runCommand}" from this mission's worktree`
+      : `Runs "${space.runCommand}" from this mission's worktree`
   const ready = !!mission && missionReady(mission)
   // One-time band: shown while ready, until dismissed or the merge view has been opened.
   const [bandGone, setBandGone] = useState<Set<string>>(new Set())
@@ -344,7 +324,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (mission && view === 'merge') markReadyBandSeen(mission.id)
   }, [mission?.id, view])
-  const canMerge = !!mission && (mission.merged.length > 0 || !!mission.mergedToMain)
+  const canMerge = !!mission && (!!mission.integrationCommit || !!mission.mergedToMain)
   const isOnOrc = (m: MissionView): boolean => !m.mergedToMain && !!m.integrated && m.integrated.integrationCommit === m.integrationCommit
   // Missions in this repo whose work is on the ORC branch, waiting for Merge to main.
   const onOrc = mission ? missions.filter((m) => m.repoPath === mission.repoPath && isOnOrc(m)).length : 0
@@ -432,7 +412,7 @@ export function App(): React.JSX.Element {
         openDialog(id)
         return
       case 'integrate':
-        if (mission && (mission.merged.length > 0 || !!mission.mergedToMain)) setView('merge')
+        if (mission && (!!mission.integrationCommit || !!mission.mergedToMain)) setView('merge')
         return
       case 'mergeScreen':
         if (mission) setView('main-merge')
@@ -499,20 +479,18 @@ export function App(): React.JSX.Element {
     needsYou > 0 && `${needsYou} need${needsYou === 1 ? 's' : ''} you`,
     needsOther > 0 && `${needsYou > 0 ? '' : needsOther + ' '}${needsYou > 0 ? needsOther + ' ' : ''}in other mission${needsOther === 1 ? '' : 's'}`
   ].filter(Boolean).join(' · ')
-  // Waiting on you across missions (any reason: question, approval, review, stuck). The header chip and the since-away strip jump here.
+  // Waiting on you across missions (any reason: question, approval, the mission review). The header chip and the since-away strip jump here.
   const waitingList = useMemo(() => waitingItems(missions), [missions])
   const jumpToAgent = (tid: string): void => {
     selectAgent(tid)
     const a = missions.flatMap((m) => m.agents).find((x) => x.terminalId === tid)
-    if (a?.merge === 'review') setView({ review: a.name })
-    else focusActiveTerminal()
+    focusActiveTerminal()
   }
   const jumpNeedsYou = (): void => {
     const first = needsList[0]
     if (!first) return
     selectAgent(first.a.terminalId)
-    if (first.a.merge === 'review') setView({ review: first.a.name })
-    else focusActiveTerminal()
+    focusActiveTerminal()
   }
   jumpRef.current = jumpNeedsYou
   const [ring, setRing] = useState(0)
@@ -613,7 +591,7 @@ export function App(): React.JSX.Element {
                     variant="outline"
                     size="xs"
                     data-testid="restart-mission"
-                    title="Bring back every session Stop ended, each with its conversation (claude --resume). Workers you shut down one by one stay down."
+                    title="Bring back every session Stop ended, each with its conversation (claude --resume). "
                     onClick={() => void window.orc.restartMission(mission.id)}
                   >
                     <RotateCcw /> Restart
@@ -649,7 +627,7 @@ export function App(): React.JSX.Element {
             className={cn('text-xs', waitingList.length > 0 && 'border-needs/50 text-needs hover:text-needs')}
             disabled={waitingList.length === 0}
             data-testid="waiting-chip"
-            title={waitingList[0] ? `Open ${waitingList[0].agent} in ${waitingList[0].missionName}` : 'No lead is waiting on you'}
+            title={waitingList[0] ? `Open ${waitingList[0].agent} in ${waitingList[0].missionName}` : 'Nothing is waiting on you'}
             onClick={() => waitingList[0] && jumpToAgent(waitingList[0].terminalId)}
           >
             {waitingList.length > 0 ? (
@@ -666,7 +644,7 @@ export function App(): React.JSX.Element {
             items={[
               mission.paused
                 ? { testId: 'resume-mission', label: 'Resume mission', icon: <Play />, title: 'Release held merges and messages', onSelect: () => void window.orc.resumeMission(mission.id) }
-                : { testId: 'pause-mission', label: 'Pause mission', icon: <Pause />, title: 'Interrupt every agent mid-turn (Esc) and hold new workers, merges and messages from The ORC. You can still type to any agent.', disabled: mission.state !== 'running', onSelect: () => void window.orc.pauseMission(mission.id) },
+                : { testId: 'pause-mission', label: 'Pause mission', icon: <Pause />, title: 'Interrupt every agent mid-turn (Esc) and hold new merges and messages from The ORC. You can still type to any agent.', disabled: mission.state !== 'running', onSelect: () => void window.orc.pauseMission(mission.id) },
               ...(missionApp ? [{ testId: 'open-app', label: 'Show app terminal', icon: <span className={cn('size-1.5 rounded-full', missionApp.status === 'running' ? 'bg-working' : 'bg-exited')} />, title: "Show the app's terminal", active: view === 'app', onSelect: () => setView(view === 'app' ? 'terminal' : 'app') }] : []),
               ...(missionApp?.status === 'running' ? [{ testId: 'stop-app-menu', label: appBusy ? 'Stopping…' : 'Stop app', icon: <Square />, title: 'End the app and everything it started', disabled: appBusy, onSelect: () => stopApp() }] : []),
               { testId: 'stop-mission', label: 'Stop mission', icon: <Square />, title: 'End every session in this mission. Worktrees are kept.', disabled: mission.state === 'stopped', destructive: true, onSelect: () => void window.orc.stopMission(mission.id) }
@@ -679,8 +657,8 @@ export function App(): React.JSX.Element {
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs')} data-testid="ready-band" role="status">
           <CircleCheck className="size-4 shrink-0 text-done" />
-          <span className="min-w-0 truncate" title={`All leads are done. ${readyChecks(mission).text}`}>
-            <span className="font-medium">All leads are done.</span> <span className="text-muted-foreground">{readyChecks(mission).text}</span>
+          <span className="min-w-0 truncate" title={`Ready to integrate. ${readyChecks(mission).text}`}>
+            <span className="font-medium">Ready to integrate.</span> <span className="text-muted-foreground">{readyChecks(mission).text}</span>
           </span>
           <Button size="xs" variant="outline" className="ml-auto shrink-0" data-testid="ready-review-merge" onClick={() => { dismissBand(mission.id); setView('merge') }}>
             Review &amp; integrate
@@ -688,6 +666,14 @@ export function App(): React.JSX.Element {
           <Button size="icon-sm" variant="ghost" className="shrink-0" onClick={() => dismissBand(mission.id)} aria-label="Dismiss">
             <X />
           </Button>
+        </div>
+      )}
+
+      {mission && !mainSelected && !dashRoot && mission.review?.status === 'pending' && view !== 'review' && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-needs/40 bg-needs/10 px-3 py-1.5 text-xs" data-testid="review-band" role="status">
+          <Eye className="size-4 shrink-0 text-needs" />
+          <span className="min-w-0 truncate"><span className="font-medium">Review the mission diff.</span> <span className="text-muted-foreground">Nothing is integrated into the ORC branch until you approve it.</span></span>
+          <Button size="xs" variant="outline" className="ml-auto shrink-0" data-testid="review-open" onClick={() => setView('review')}>Review diff</Button>
         </div>
       )}
 
@@ -723,12 +709,11 @@ export function App(): React.JSX.Element {
                 if (failure.kind === 'gate') setView('merge')
                 else {
                   selectAgent(failure.agent.terminalId)
-                  if (failure.kind === 'conflict' && failure.agent.merge === 'review') setView({ review: failure.agent.name })
-                  else focusActiveTerminal()
+                  focusActiveTerminal()
                 }
               }}
             >
-              {failure.kind === 'crash' ? 'Open its terminal' : failure.kind === 'conflict' ? 'Open the conflict' : 'Open the gate'}
+              {failure.kind === 'crash' ? 'Open its terminal' : 'Open the gate'}
             </Button>
           </div>
         )}
@@ -830,8 +815,8 @@ export function App(): React.JSX.Element {
             </div>
             <TerminalView key={`${missionApp.terminalId}:${missionApp.startedAt}`} id={missionApp.terminalId} />
           </>
-        ) : mission && typeof view === 'object' ? (
-          <ReviewScreen mission={mission} agent={view.review} onBack={() => setView('terminal')} />
+        ) : mission && view === 'review' ? (
+          <ReviewScreen mission={mission} onBack={() => setView('terminal')} />
         ) : agent?.role === 'coordinator' && agent.status === 'starting' ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="coordinator-starting" role="status">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -893,12 +878,12 @@ export function App(): React.JSX.Element {
           <IntegratedByCoordinator.Provider value={mainSelected ? integratedMap : integratedOne}>
           {mainSelected ? (
             mainGraph.length > 1
-              ? <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} collapse={mainCollapse} />
-              : <div className="p-4 text-xs text-muted-foreground" data-testid="main-tree-empty">No missions in this repo yet. Start one, and its coordinator and workers appear here.</div>
+              ? <MissionTree agents={mainGraph} feed={[]} selected={null} onSelect={(tid) => { if (tid !== mainTid) selectAgent(tid) }} showMessages={false} />
+              : <div className="p-4 text-xs text-muted-foreground" data-testid="main-tree-empty">No missions in this repo yet. Start one, and its coordinator appears here.</div>
           ) : mission && !dashRoot ? (
             <MissionTree agents={shown} feed={mission.feed} selected={agent?.terminalId ?? null} onSelect={selectAgent} showMessages={showMessages} />
           ) : (
-            <div className="p-4 text-xs text-muted-foreground">A node appears whenever an agent spawns a worker.</div>
+            <div className="p-4 text-xs text-muted-foreground">A node appears when a mission starts.</div>
           )}
           </IntegratedByCoordinator.Provider>
         </div>
@@ -926,7 +911,7 @@ export function App(): React.JSX.Element {
                   onClick={() => setView('merge')}
                   data-testid="open-merge"
                   aria-label="Integrate into the ORC branch"
-                  title={mission.merged.length ? withHint('Review the combined diff, gate and Verifier, then integrate this mission into the ORC branch', 'integrate') : 'Nothing merged into the integration branch yet'}
+                  title={mission.integrationCommit ? withHint('Review the combined diff, gate and Verifier, then integrate this mission into the ORC branch', 'integrate') : 'Nothing committed on the mission branch yet'}
                 >
                   <GitMerge /> <span className="hidden @min-[22rem]:inline">{mission.integrated ? (isOnOrc(mission) ? 'Integrated' : 'Integrate new work') : 'Integrate'}</span>
                 </Button>
