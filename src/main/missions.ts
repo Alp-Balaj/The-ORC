@@ -1554,6 +1554,15 @@ export class Missions implements ControlHandlers {
     return p ? `Space notes:\n${p}\n\n${text}` : text
   }
 
+  /** Sends a note to a mission's running coordinator (global rules decisions). False when there is none. */
+  messageCoordinator(missionId: string, text: string): boolean {
+    const mission = this.missions.get(missionId)
+    const coord = mission && [...mission.agents.values()].find((x) => x.role === 'coordinator' && x.status !== 'exited')
+    if (!coord) return false
+    this.deliver(coord, text)
+    return true
+  }
+
   /** Gets text to an agent: typed into its terminal when it is idle (Claude Code has no way to
    *  message a session from outside), otherwise attached to its next hook. */
   deliver(a: Agent, text: string): void {

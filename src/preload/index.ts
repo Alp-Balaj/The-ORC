@@ -1,5 +1,5 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
-import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest } from '../shared/types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 
 export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
@@ -100,6 +100,14 @@ const api = {
   /** Starts or resumes the queue; red flags on the current item are acknowledged. */
   queueStart: (root: string, permissionMode: PermissionMode): Promise<void> => ipcRenderer.invoke('queue:start', root, permissionMode),
   queuePause: (root: string): Promise<void> => ipcRenderer.invoke('queue:pause', root),
+  rulesGet: (): Promise<RulesView> => ipcRenderer.invoke('rules:get'),
+  onRules: (cb: (r: RulesView) => void) => listen<[RulesView]>('rules:changed', cb),
+  rulesAccept: (id: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:accept', id),
+  rulesDismiss: (id: string): Promise<void> => ipcRenderer.invoke('rules:dismiss', id),
+  rulesEdit: (line: number, text: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:edit', line, text),
+  rulesDelete: (line: number): Promise<void> => ipcRenderer.invoke('rules:delete', line),
+  rulesRemember: (missionId: string, text: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:remember', missionId, text),
+  rulesProposeEdits: (missionId: string, n?: number): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:propose-edits', missionId, n),
   listAutopilot: (): Promise<AutopilotView[]> => ipcRenderer.invoke('autopilot:list'),
   onAutopilot: (cb: (a: AutopilotView[]) => void) => listen<[AutopilotView[]]>('autopilot:changed', cb),
   autopilotSet: (root: string, patch: AutopilotPatch): Promise<void> => ipcRenderer.invoke('autopilot:set', root, patch),

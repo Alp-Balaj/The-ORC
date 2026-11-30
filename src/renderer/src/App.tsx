@@ -11,6 +11,7 @@ import { MissionTree } from './components/MissionTree'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
+import { RulesPanel } from './components/RulesPanel'
 import { Sidebar } from './components/Sidebar'
 import { RepoDashboard } from './components/RepoDashboard'
 import { PlanUsageHeader } from './components/PlanUsageHeader'
@@ -123,7 +124,7 @@ export function App(): React.JSX.Element {
   const mainSelected = mainRoot !== null
   const mainTid = main?.terminalId ?? ''
   // Keyboard: the quick switcher or the cheat sheet (one at a time), and whether the sidebar shows.
-  const [dialog, setDialog] = useState<'palette' | 'shortcuts' | 'accounts' | null>(null)
+  const [dialog, setDialog] = useState<'palette' | 'shortcuts' | 'accounts' | 'rules' | null>(null)
   const dialogFromTerminal = useRef(false)
   const jumpRef = useRef<() => void>(() => {})
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -350,7 +351,7 @@ export function App(): React.JSX.Element {
   // Nothing mission-specific is on screen while the dashboard is open (its tree, feed and header are idle).
   const asideIdle = !mainSelected && (!mission || dashRoot !== null)
 
-  const openDialog = (d: 'palette' | 'shortcuts' | 'accounts'): void => {
+  const openDialog = (d: 'palette' | 'shortcuts' | 'accounts' | 'rules'): void => {
     if (dialog === d) return closeDialog()
     if (!dialog) dialogFromTerminal.current = !!document.activeElement?.closest('.xterm')
     setDialog(d)
@@ -723,7 +724,7 @@ export function App(): React.JSX.Element {
           <span className="ml-auto text-xs text-faint">No mission open</span>
         )}
         <PlanUsageHeader warnAt={warnAt} warnOnly className="max-[1099px]:hidden" />
-        <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} />
+        <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} onRules={() => openDialog('rules')} />
       </header>
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
@@ -954,6 +955,7 @@ export function App(): React.JSX.Element {
       <ShortcutsDialog open={dialog === 'shortcuts'} onClose={closeDialog} />
       <MainConfirmDialog />
       <AccountsScreen open={dialog === 'accounts'} onClose={closeDialog} />
+      <RulesPanel open={dialog === 'rules'} onClose={closeDialog} missions={missions} currentMissionId={mission?.id ?? null} />
     </div>
   )
 }
