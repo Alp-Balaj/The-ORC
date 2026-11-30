@@ -96,6 +96,8 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
       fontFamily: 'JetBrainsMono Nerd Font, monospace',
       fontSize: 13,
       cursorBlink: true,
+      // OSC 8 links: bypass xterm's confirm()+window.open (denied in main); main allowlists the scheme.
+      linkHandler: { activate: (_e, uri) => void window.orc.openExternal(uri) },
       theme: termTheme()
     })
     const offTheme = onBackgroundChange(() => {
