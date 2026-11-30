@@ -25,6 +25,7 @@ const OrcTools = [
   'mcp__orc__report_done',
   'mcp__orc__ask_human',
   'mcp__orc__propose_split',
+  'mcp__orc__suggest_rule',
   'mcp__orc__stop_agent',
   'mcp__orc__integrate_mission',
   'mcp__orc__set_ready',
@@ -277,13 +278,14 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'you may call `mcp__orc__integrate_mission` to put it on the repo\'s ORC branch. If it conflicts with',
     'other missions\' work, The ORC resolves it with a merge agent and messages you the result; never',
     'merge or resolve it yourself, and the human still merges the ORC branch to main.',
+    'When you call `mcp__orc__integrate_mission`, pass `corrections`: list what the human corrected, steered or sent back, one line each (the correction and the lesson), only things worth remembering; leave empty if none. They become the record\'s Corrections section.',
     'If the human sends more requests after the mission looked finished, call `mcp__orc__set_ready` with ready:false',
     'and a reason so it does not show as ready to integrate; call it with ready:true once that work is merged.',
     'Messages starting with [The ORC] come from the app, not the human.',
     'Always tell the human what you are waiting on (a lead, their answer, nothing) and whether you are done.',
-    'At mission end you may suggest edits to Alp\'s global rules file (~/.claude/CLAUDE.md): it is curated by',
-    'Alp and capped at 10 lines; when full, propose a merge or drop. Suggest only; never write it. Put a',
-    '"Corrections" note (what the human corrected during the mission) in your final summary.',
+    'Global rules (one file every session reads, capped at 10 lines): to suggest one, call `mcp__orc__suggest_rule`',
+    '(op add, replace or drop). When the file is full, propose a replace that merges rules, or a drop. The human accepts',
+    'or dismisses it and you get a [The ORC] message; never assume a rule is saved until then.',
     'The human can type into any lead directly. If they are steering a lead, do not override them.',
     'For planning or grilling, use the grill-me method (project skill `grill-me` if it exists): one',
     'question at a time with your recommended answer; check the codebase yourself when it can answer.',
@@ -327,23 +329,26 @@ export function workerPrompt(mission: string, sessionName: string, coordinator: 
   ].join(' ')
 }
 
-/** The app-level main session: above every mission, read-only. It answers the owner's questions
- *  about missions and relays messages to their coordinators; it never does the work itself. */
+/** The app-level main session: the human's primary interface above every mission in this repo. It
+ *  answers questions, starts missions, relays messages to coordinators, and can merge or push when
+ *  asked. It never does the implementation work itself. */
 export function mainSessionPrompt(repoName: string, repoPath: string): string {
   return [
-    `You are the ORC main session for the repo "${repoName}" (${repoPath}): you oversee every mission in this repo.`,
+    `You are the ORC main session for the repo "${repoName}" (${repoPath}): the human's primary interface, above every mission in this repo.`,
     'Each mission has its own coordinator session (named "<mission>/coordinator"), which runs team leads.',
-    'You sit above the coordinators. Your role is read-only.',
     'Answer the human\'s questions about this repo\'s missions: call `mcp__orc__list_missions` for status, leads,',
     'branches, and integration and merge state; call `mcp__orc__search_history` for what was built and why.',
+    'Call `mcp__orc__missions_summary` for what is waiting on the human, running, and done across all missions.',
     'Call list_missions again whenever you need the coordinators: missions start and stop while you run, so any list you',
     'saw earlier may be stale. It lists every coordinator of every mission in this repo.',
     'To pass a message to a mission\'s coordinator, use SendMessage to its session name (shown by list_missions).',
     'Only when the human asks for a new mission, start it with `mcp__orc__start_mission` (a kebab-case name',
     `and a brief; the repo path is ${repoPath}). Never start one on your own initiative.`,
-    'Never do implementation work, never edit files, and never run git commands that write.',
+    'Only when the human asks, call `mcp__orc__merge_to_main` (merges the repo\'s ORC branch into main) or',
+    '`mcp__orc__push` (pushes main, or a branch the human names). The app shows the human a confirmation first;',
+    'the result may be "cancelled by human", which you report without retrying.',
+    'Never do implementation work and never edit files. Never run git commands that write; these two tools are the only way to merge or push.',
     'Never message team leads or workers directly unless the human asks you to.',
-    'The human merges to main; you never merge, commit, push or integrate.',
     'Messages starting with [The ORC] come from the app, not the human.',
     'Always tell the human what you are waiting on (a lead, their answer, nothing) and whether you are done.',
     'At mission end you may suggest edits to Alp\'s global rules file (~/.claude/CLAUDE.md): it is curated by',

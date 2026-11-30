@@ -28,7 +28,7 @@ export interface ControlHandlers {
   stopAgent(caller: string, name: string, reason: string | null): string
   proposeSplit(caller: string, summary: string, workers: { name: string; task: string }[]): string
   /** Coordinator only: integrate the caller's mission into the repo's ORC branch. */
-  integrateMission(caller: string): Promise<string>
+  integrateMission(caller: string, corrections?: string[]): Promise<string>
   setReady(caller: string, ready: boolean, reason: string | null): string
   /** Returns the hook's stdout (JSON for Claude Code), or null for none. */
   hookEvent(caller: string, event: HookEvent): string | null
@@ -38,6 +38,8 @@ export interface ControlHandlers {
 export type CallerRole = 'coordinator' | 'worker' | 'main'
 
 export interface ServerHandlers extends ControlHandlers {
+  /** Coordinator only: suggests a change to the global rules file; the human accepts or dismisses it. */
+  suggestRule(caller: string, input: { op: unknown; line?: unknown; text?: unknown; why?: unknown }): string
   /** The caller's role, or null when it cannot be resolved (then all tools are offered). */
   roleOf(caller: string): CallerRole | null
   /** Full-text search over the caller's mission records and its repo's docs/. */
@@ -48,6 +50,12 @@ export interface ServerHandlers extends ControlHandlers {
   listMissions(caller: string): string
   /** Main session only: starts a mission in a space with the main session's permission mode. */
   startMission(caller: string, repoPath: string, name: string, brief: string): Promise<string>
+  /** Main session only: merges the repo's ORC branch into main after the human confirms. */
+  mergeToMain(caller: string): Promise<string>
+  /** Main session only: pushes a branch (null: the main branch) after the human confirms. */
+  pushBranch(caller: string, branch: string | null): Promise<string>
+  /** Main session only: what is waiting on the human, running and done across all missions. */
+  missionsSummary(caller: string): string
 }
 
 const MaxBody = 1024 * 1024
@@ -80,9 +88,9 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 /** Tools each role sees (fewer definitions = fewer tokens per turn). Runtime checks in the
  *  handlers stay as a backstop. A null role (unresolvable caller) gets every tool. */
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
-  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue']),
+  coordinator: new Set(['spawn_agent', 'report_done', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
   worker: new Set(['report_done', 'ask_human', 'search_history']),
-  main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission'])
+  main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission', 'merge_to_main', 'push', 'missions_summary'])
 }
 
 function buildMcp(caller: string, h: ServerHandlers): McpServer {
@@ -167,13 +175,27 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
     async ({ summary, workers }) => text(h.proposeSplit(caller, summary, workers))
   )
   server.registerTool(
+    'suggest_rule',
+    {
+      description:
+        'Coordinator only: suggest a line for the global rules file that every session reads (max 10 lines). op add appends; replace/drop need the line number. Returns "pending" at once; The human accepts or dismisses it, and a [The ORC] message follows. Never assume the rule is saved until then.',
+      inputSchema: {
+        op: z.enum(['add', 'replace', 'drop']),
+        line: z.number().int().min(1).max(10).optional().describe('Current line number (replace, drop)'),
+        text: z.string().max(400).optional().describe('The rule, one line (add, replace)'),
+        why: z.string().max(300).optional().describe('Why, one line')
+      }
+    },
+    async (input) => text(h.suggestRule(caller, input))
+  )
+  server.registerTool(
     'integrate_mission',
     {
       description:
-        'Coordinator only: when every lead has reported and merged, integrate the mission into the repo\'s ORC branch (not main). Returns the result, or "pending" on conflict (a [The ORC] message follows).',
-      inputSchema: {}
+        'Coordinator only: when every lead has reported and merged, integrate the mission into the repo\'s ORC branch (not main). Returns the result, or "pending" on conflict (a [The ORC] message follows). Also pass `corrections`: what the human corrected, steered or sent back during the mission, one line each (the correction and the lesson), only things worth remembering; [] if none. It goes into the mission record. If you omit it and the mission had send-backs or steering, the first call returns them for you to curate and does not integrate.',
+      inputSchema: { corrections: z.array(z.string().max(300)).max(12).optional().describe('Curated corrections, one line each; [] if none') }
     },
-    async () => text(await h.integrateMission(caller))
+    async ({ corrections }) => text(await h.integrateMission(caller, corrections))
   )
   server.registerTool(
     'set_ready',
@@ -240,6 +262,35 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       }
     },
     async ({ repoPath, name, brief }) => text(await h.startMission(caller, repoPath, name, brief))
+  )
+  server.registerTool(
+    'merge_to_main',
+    {
+      description:
+        'Main session only, only when the human asks: merges the repo\'s ORC branch into main. The human confirms in the app first; the result may be "cancelled by human".',
+      inputSchema: {}
+    },
+    async () => text(await h.mergeToMain(caller))
+  )
+  server.registerTool(
+    'push',
+    {
+      description:
+        'Main session only, only when the human asks: pushes main (or the given branch) to the remote. The human confirms in the app first; the result may be "cancelled by human". Never forced.',
+      inputSchema: {
+        branch: z.string().min(1).optional().describe('Branch to push; default the main branch')
+      }
+    },
+    async ({ branch }) => text(await h.pushBranch(caller, branch ?? null))
+  )
+  server.registerTool(
+    'missions_summary',
+    {
+      description:
+        'Main session only. Across all missions: what is WAITING ON YOU (the human), RUNNING, and DONE.',
+      inputSchema: {}
+    },
+    async () => text(h.missionsSummary(caller))
   )
   return server
 }

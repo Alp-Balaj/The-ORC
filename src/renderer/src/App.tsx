@@ -10,9 +10,12 @@ import { IntegratedByCoordinator, integratedState, type IntegratedState } from '
 import { MissionTree } from './components/MissionTree'
 import { SinceAway } from './components/SinceAway'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
+import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
+import { RulesPanel } from './components/RulesPanel'
 import { Sidebar } from './components/Sidebar'
 import { RepoDashboard } from './components/RepoDashboard'
+import { HistoryBrowser } from './components/HistoryBrowser'
 import { PlanUsageHeader } from './components/PlanUsageHeader'
 import { HeaderSettingsMenu } from './components/HeaderSettingsMenu'
 import { OrcMark } from './components/OrcMark'
@@ -124,7 +127,8 @@ export function App(): React.JSX.Element {
   const mainSelected = mainRoot !== null
   const mainTid = main?.terminalId ?? ''
   // Keyboard: the quick switcher or the cheat sheet (one at a time), and whether the sidebar shows.
-  const [dialog, setDialog] = useState<'palette' | 'shortcuts' | 'accounts' | null>(null)
+  const [historyRoot, setHistoryRoot] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<'palette' | 'shortcuts' | 'accounts' | 'rules' | null>(null)
   const dialogFromTerminal = useRef(false)
   const jumpRef = useRef<() => void>(() => {})
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -345,13 +349,14 @@ export function App(): React.JSX.Element {
   // A repo disconnected while its dashboard or main session was open: fall back to the next repo (or the empty state).
   useEffect(() => {
     if (dashRoot && !roots.includes(dashRoot)) setDashRoot(null)
+    if (!dashRoot && historyRoot) setHistoryRoot(null)
     if (mainRoot && !roots.includes(mainRoot)) setMainRoot(null)
   })
   const currentRoot = dashRoot ?? mainRoot ?? mission?.repoPath ?? roots[0] ?? null
   // Nothing mission-specific is on screen while the dashboard is open (its tree, feed and header are idle).
   const asideIdle = !mainSelected && (!mission || dashRoot !== null)
 
-  const openDialog = (d: 'palette' | 'shortcuts' | 'accounts'): void => {
+  const openDialog = (d: 'palette' | 'shortcuts' | 'accounts' | 'rules'): void => {
     if (dialog === d) return closeDialog()
     if (!dialog) dialogFromTerminal.current = !!document.activeElement?.closest('.xterm')
     setDialog(d)
@@ -733,7 +738,7 @@ export function App(): React.JSX.Element {
           <span className="ml-auto text-xs text-faint">No mission open</span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2 text-xs" data-testid="header-attention">
-          {runningCount > 0 && <span className="tabular-nums text-muted-foreground" data-testid="running-count">{runningCount} running</span>}
+          {runningCount > 0 && <span className="tabular-nums text-muted-foreground max-[1599px]:hidden" data-testid="running-count">{runningCount} running</span>}
           <Button
             size="sm"
             variant={waitingList.length > 0 ? 'outline' : 'ghost'}
@@ -747,7 +752,7 @@ export function App(): React.JSX.Element {
           </Button>
         </div>
         <PlanUsageHeader warnAt={warnAt} warnOnly className="max-[1099px]:hidden" />
-        <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} />
+        <HeaderSettingsMenu mission={mission} warnAt={warnAt} onShortcuts={() => openDialog('shortcuts')} onAccounts={() => openDialog('accounts')} onRules={() => openDialog('rules')} />
       </header>
       {showBand && mission && !mainSelected && !dashRoot && (
         <div className={cn('flex shrink-0 items-center gap-2 border-b bg-done/8 px-3 py-1.5 text-xs', 'col-span-full')} data-testid="ready-band" role="status">
@@ -815,7 +820,9 @@ export function App(): React.JSX.Element {
           />
         )}
         {!mainSelected && !dashRoot && mission && <SplitPanel mission={mission} />}
-        {dashRoot ? (
+        {dashRoot && historyRoot === dashRoot ? (
+          <HistoryBrowser root={dashRoot} onBack={() => setHistoryRoot(null)} />
+        ) : dashRoot ? (
           <RepoDashboard
             root={dashRoot}
             space={spaces.find((s) => s.root === dashRoot)}
@@ -823,6 +830,7 @@ export function App(): React.JSX.Element {
             main={mains[dashRoot]}
             onOpenMission={selectMission}
             onOpenMain={() => selectMain(dashRoot)}
+            onOpenHistory={() => setHistoryRoot(dashRoot)}
           />
         ) : !mainSelected && merged && merged.sel === missionId && view === 'main-merge' ? (
           <MergedScreen repo={merged.repo} branch={merged.branch} message={merged.message} onDone={() => { setMerged(null); setView('terminal') }} />
@@ -992,7 +1000,9 @@ export function App(): React.JSX.Element {
         }}
       />
       <ShortcutsDialog open={dialog === 'shortcuts'} onClose={closeDialog} />
+      <MainConfirmDialog />
       <AccountsScreen open={dialog === 'accounts'} onClose={closeDialog} />
+      <RulesPanel open={dialog === 'rules'} onClose={closeDialog} missions={missions} currentMissionId={mission?.id ?? null} />
     </div>
   )
 }

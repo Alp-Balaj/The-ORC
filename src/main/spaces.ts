@@ -6,6 +6,9 @@ import { repoRoot } from './git-worktrees.ts'
 import { defaultRecordsDir } from './records.ts'
 import { suggestGate } from './gate-suggest.ts'
 
+/** Soft cap on the per-space brief preamble (characters); the UI shows a counter. */
+export const BriefPreambleMax = 1000
+
 export const DefaultMaxLive = 6
 export const DefaultUsageThreshold = 80
 export const DefaultIdleStopMinutes = 15
@@ -49,6 +52,7 @@ interface Settings {
   notifications: boolean
   /** Verified queue missions are integrated into the ORC branch on their own. Default on. */
   autoIntegrate: boolean
+  briefPreamble: string
   /** Onboarding finished for this space (epoch ms), or null: not enrolled yet. */
   enrolledAt: number | null
 }
@@ -97,7 +101,8 @@ export class Spaces {
               idleStopMinutes: clampIdleStop(o.idleStopMinutes),
               maxParallel: clampParallel(o.maxParallel),
               notifications: o.notifications !== false,
-              autoIntegrate: o.autoIntegrate !== false
+              autoIntegrate: o.autoIntegrate !== false,
+              briefPreamble: typeof o.briefPreamble === 'string' ? o.briefPreamble.trim().slice(0, BriefPreambleMax) : ''
             })
           }
         }
@@ -114,7 +119,7 @@ export class Spaces {
   }
 
   private get(root: string): Settings {
-    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, enrolledAt: null }
+    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', enrolledAt: null }
   }
 
   /** suggestGate per root, read once. */
@@ -173,6 +178,10 @@ export class Spaces {
     return this.get(root).autoIntegrate
   }
 
+  briefPreamble(root: string): string {
+    return this.get(root).briefPreamble
+  }
+
   update(root: string, patch: Partial<Settings>): void {
     const next = { ...this.get(root), ...patch }
     next.gateCommand = next.gateCommand?.trim() || null
@@ -185,6 +194,7 @@ export class Spaces {
     next.maxParallel = clampParallel(next.maxParallel)
     next.notifications = next.notifications !== false
     next.autoIntegrate = next.autoIntegrate !== false
+    next.briefPreamble = (typeof next.briefPreamble === 'string' ? next.briefPreamble : '').trim().slice(0, BriefPreambleMax)
     this.settings.set(root, next)
     this.save()
   }

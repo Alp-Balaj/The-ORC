@@ -1,8 +1,9 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
-import type { EnrollmentScan, GithubAccountView, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 
-export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean }
+export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
 
 function listen<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const fn = (_e: unknown, ...args: unknown[]): void => cb(...(args as A))
@@ -28,6 +29,11 @@ const api = {
   removeClaudeAccount: (id: string): Promise<void> => ipcRenderer.invoke('claude-accounts:remove', id),
   /** A space's main session (one per repo; it oversees only that repo's missions). */
   mainSession: (repoPath: string): Promise<MainSessionView> => ipcRenderer.invoke('main:get', repoPath),
+  /** The main session's pending confirmation (merge_to_main, push), or null when none. */
+  onMainConfirm: (cb: (r: MainConfirmRequest | null) => void) => listen<[MainConfirmRequest | null]>('main-confirm:changed', cb),
+  answerMainConfirm: (id: string, ok: boolean): Promise<void> => ipcRenderer.invoke('main-confirm:answer', id, ok),
+  getMainToolSettings: (): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:get'),
+  setMainToolSettings: (s: MainToolSettings): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:set', s),
   /** Fires with the view of whichever repo's main session changed (view.repoPath). */
   onMainSession: (cb: (v: MainSessionView) => void) => listen<[MainSessionView]>('main:changed', cb),
   /** Starts a new session for that repo's main session; no-op when already running. */
@@ -98,11 +104,23 @@ const api = {
   /** Starts or resumes the queue; red flags on the current item are acknowledged. */
   queueStart: (root: string, permissionMode: PermissionMode): Promise<void> => ipcRenderer.invoke('queue:start', root, permissionMode),
   queuePause: (root: string): Promise<void> => ipcRenderer.invoke('queue:pause', root),
+  rulesGet: (): Promise<RulesView> => ipcRenderer.invoke('rules:get'),
+  onRules: (cb: (r: RulesView) => void) => listen<[RulesView]>('rules:changed', cb),
+  rulesAccept: (id: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:accept', id),
+  rulesDismiss: (id: string): Promise<void> => ipcRenderer.invoke('rules:dismiss', id),
+  rulesEdit: (line: number, text: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:edit', line, text),
+  rulesDelete: (line: number): Promise<void> => ipcRenderer.invoke('rules:delete', line),
+  rulesRemember: (missionId: string, text: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:remember', missionId, text),
+  rulesProposeEdits: (missionId: string, n?: number): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rules:propose-edits', missionId, n),
   listAutopilot: (): Promise<AutopilotView[]> => ipcRenderer.invoke('autopilot:list'),
   onAutopilot: (cb: (a: AutopilotView[]) => void) => listen<[AutopilotView[]]>('autopilot:changed', cb),
   autopilotSet: (root: string, patch: AutopilotPatch): Promise<void> => ipcRenderer.invoke('autopilot:set', root, patch),
   planUsage: (): Promise<PlanUsageView | null> => ipcRenderer.invoke('usage:get'),
   onPlanUsage: (cb: (u: PlanUsageView | null) => void) => listen<[PlanUsageView | null]>('usage:changed', cb),
+  /** History browser: records + docs/history of one repo, one file, and BM25 search over them. */
+  historyList: (repo: string): Promise<HistoryList> => ipcRenderer.invoke('history:list', repo),
+  historyRead: (repo: string, file: string): Promise<HistoryDetail | null> => ipcRenderer.invoke('history:read', repo, file),
+  historySearch: (repo: string, query: string): Promise<HistoryHit[]> => ipcRenderer.invoke('history:search', repo, query),
   replay: (id: string): Promise<string> => ipcRenderer.invoke('terminal:replay', id),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   copyText: (text: string): void => clipboard.writeText(text),

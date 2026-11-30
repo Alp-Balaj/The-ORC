@@ -1,3 +1,4 @@
+import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,8 +11,7 @@ import type { TerminalHost } from './terminals.ts'
 import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
-import { appendRecord, pastRecords, recordPath } from './records.ts'
-import * as recordsApi from './records.ts'
+import { appendRecord, correctionsBody, pastRecords, recordPath, usageBody } from './records.ts'
 
 /** Silence (no hook at all) after which a lead background-task counter is considered stuck and reset. */
 const WAITING_STALE_MS = 15 * 60_000
@@ -103,6 +103,8 @@ interface Mission {
   mergedToMain: { commit: string; at: number } | null
   /** Coordinator's hold on "ready to integrate" (more requests are coming). */
   readyHold: { reason: string | null; at: number } | null
+  /** Runtime only: the coordinator was already shown the raw send-backs once (curated Corrections). */
+  correctionsAsked?: boolean
   integrated: IntegratedView | null
   integrateError: { message: string; files: string[]; at: number } | null
   /** The human's first prompt to the coordinator: what the Verifier checks against. */
@@ -338,7 +340,7 @@ export class Missions implements ControlHandlers {
         task: '',
         cwd: repo,
         branch: mission.baseBranch,
-        systemPrompt: coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission)),
+        systemPrompt: this.withPreamble(repo, coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission))),
         // Already the brief, so its UserPromptSubmit (counted as the human's) doesn't replace it.
         firstPrompt: mission.brief ?? undefined
       })
@@ -438,7 +440,7 @@ export class Missions implements ControlHandlers {
       cwd: wt.path,
       branch: wt.branch,
       systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName),
-      firstPrompt: task
+      firstPrompt: this.withPreamble(mission.repoPath, task)
     })
     this.feed(mission, { kind: 'spawn', from: caller.name, to: name, text: oneLine(task) })
     return (
@@ -480,7 +482,7 @@ export class Missions implements ControlHandlers {
   }
 
   /** orc MCP `integrate_mission`: the coordinator integrates its own mission into the ORC branch. */
-  async integrateMission(callerTerminal: string): Promise<string> {
+  async integrateMission(callerTerminal: string, corrections?: string[]): Promise<string> {
     const a = this.byTerminal.get(callerTerminal)
     if (!a) throw new Error('unknown caller')
     if (a.role !== 'coordinator') return 'Only the coordinator integrates the mission.'
@@ -489,6 +491,16 @@ export class Missions implements ControlHandlers {
     if (busy.length) return `Not finished: ${busy.map((x) => x.name).join(', ')} not merged yet. Wait for their reports first.`
     const v = mission.verifier
     if (v?.status === 'running') return 'The Verifier is still running. Wait for its verdict, then call this again.'
+    if (corrections === undefined) {
+      // Raw material for the coordinator only; the app never writes these to the record itself.
+      const raw = mission.feed.filter((f) => f.from === 'you' && (f.kind === 'steer' || /^(sent back|requested changes):/.test(f.text))).map((f) => `- ${f.to ?? ''}: ${oneLine(f.text)}`)
+      if (raw.length && !mission.correctionsAsked) {
+        mission.correctionsAsked = true
+        return `Before integrating: the human sent these back or steered during the mission:\n${raw.slice(0, 20).join('\n')}\nCall integrate_mission again with \`corrections\`: one line each (what was corrected and the lesson), only what is worth remembering; [] if none.`
+      }
+    }
+    const corr = correctionsBody(corrections ?? [])
+    if (corr) this.record(mission, 'Corrections', corr)
     const r = await this.integrate(mission.id, { detach: true })
     return r.ok || r.pending ? r.message : `Not integrated: ${r.message}${r.files?.length ? ` Conflicting files: ${r.files.join(', ')}.` : ''} Tell the human.`
   }
@@ -931,11 +943,7 @@ export class Missions implements ControlHandlers {
     for (const m of done) {
       m.mergedToMain = { commit: r.commit, at }
       this.record(m, `Merged into ${main}`, `With the ORC branch, commit \`${r.commit}\`.\n\nSessions (reopen with \`claude --resume <id>\`):\n${[...m.agents.values()].map((x) => `- ${x.sessionName}: \`${x.sessionId}\``).join('\n')}`)
-      // Usage and Corrections sections come from records.ts (added by the records lead).
-      const rx = recordsApi as unknown as { usageBody?: (a: Agent[], c: number) => string; correctionsBody?: (i: string[]) => string | null }
-      if (rx.usageBody) this.record(m, 'Usage', rx.usageBody([...m.agents.values()], m.createdAt))
-      const corr = rx.correctionsBody?.(m.feed.filter((f) => f.from === 'you' && (f.kind === 'steer' || /^(sent back|requested changes):/.test(f.text))).map((f) => `${f.to ?? ''}: ${f.text}`))
-      if (corr) this.record(m, 'Corrections', corr)
+      this.record(m, 'Usage', usageBody([...m.agents.values()], m.createdAt))
       this.feed(m, { kind: 'main', from: 'you', to: null, text: `merged into ${main} at ${r.commit.slice(0, 8)}`, status: 'ok' })
     }
     // Legacy missions stacked on a branch that is about to be deleted: its content is in main now.
@@ -1612,6 +1620,22 @@ export class Missions implements ControlHandlers {
   gateCommandFor: (repo: string) => string | null = () => null
   /** Whether verified queue missions in this repo integrate on their own. Wired to the space setting. */
   autoIntegrateFor: (repo: string) => boolean = () => true
+  briefPreambleFor: (repo: string) => string = () => ''
+
+  /** Prepends the space's preamble (if any) under a short heading; empty preamble leaves text unchanged. */
+  private withPreamble(repo: string, text: string): string {
+    const p = this.briefPreambleFor(repo).trim()
+    return p ? `Space notes:\n${p}\n\n${text}` : text
+  }
+
+  /** Sends a note to a mission's running coordinator (global rules decisions). False when there is none. */
+  messageCoordinator(missionId: string, text: string): boolean {
+    const mission = this.missions.get(missionId)
+    const coord = mission && [...mission.agents.values()].find((x) => x.role === 'coordinator' && x.status !== 'exited')
+    if (!coord) return false
+    this.deliver(coord, text)
+    return true
+  }
 
   /** Gets text to an agent: typed into its terminal when it is idle (Claude Code has no way to
    *  message a session from outside), otherwise attached to its next hook. */
@@ -1692,7 +1716,7 @@ export class Missions implements ControlHandlers {
       ...a,
       status: 'starting',
       activity: 'starting',
-      lastInstructionBy: a.role === 'worker' ? 'coordinator' : null,
+      lastInstructionBy: a.role === 'worker' ? (a.parent ?? 'coordinator') : null,
       lastInstructionAt: a.role === 'worker' ? Date.now() : null,
       sessionId: randomUUID(),
       terminalId,
@@ -1741,7 +1765,7 @@ export class Missions implements ControlHandlers {
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
         ownStatusLine: ownerStatusLine(agent.cwd),
-        systemPrompt: o.systemPrompt,
+        systemPrompt: withGlobalRules(o.systemPrompt, claudeAccounts.configDirForMission(mission.id)),
         firstPrompt: o.firstPrompt,
         // The coordinator reads earlier missions' records, which live outside the repo.
         readDirs: agent.role === 'coordinator' ? [this.recordsDirFor(mission.repoPath)].filter((d): d is string => !!d) : []
@@ -1753,7 +1777,7 @@ export class Missions implements ControlHandlers {
   }
 
   private systemPromptFor(mission: Mission, a: Agent): string {
-    if (a.role === 'coordinator') return coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission))
+    if (a.role === 'coordinator') return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission)))
     const parent = a.parent ? mission.agents.get(a.parent) : null
     return workerPrompt(mission.name, a.sessionName, parent?.sessionName ?? `${mission.name}/coordinator`)
   }

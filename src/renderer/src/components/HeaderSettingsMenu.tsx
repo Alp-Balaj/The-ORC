@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Download, Keyboard, Loader2, MonitorUp, Settings2, SlidersHorizontal, UserRound } from 'lucide-react'
-import { ModelRoles, type MissionView } from '../../../shared/types'
+import { ModelRoles, type MainToolSettings, type MissionView } from '../../../shared/types'
 import { cn, formatTokens } from '../lib/utils'
 import { withHint } from '../lib/shortcuts'
 import { roleLabel } from './ModelFields'
@@ -38,7 +38,7 @@ function Row({ label, children, title, testId }: { label: string; children: Reac
 }
 
 /** One muted header button that opens a popover with the per-mission config readouts and app-wide settings. */
-export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }: { mission: MissionView | null; warnAt: number; onShortcuts: () => void; onAccounts: () => void }): React.JSX.Element {
+export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts, onRules }: { mission: MissionView | null; warnAt: number; onShortcuts: () => void; onAccounts: () => void; onRules: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -46,6 +46,14 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
   const [updated, setUpdated] = useState<'updated' | 'restarting' | false>(false)
   const [canRestart, setCanRestart] = useState(false)
   useEffect(() => { if (open) void window.orc.canRestartOnUpdate().then(setCanRestart) }, [open])
+  const [mainTools, setMainTools] = useState<MainToolSettings | null>(null)
+  useEffect(() => { if (open) void window.orc.getMainToolSettings().then(setMainTools) }, [open])
+  const setMainTool = (patch: Partial<MainToolSettings>): void => {
+    if (!mainTools) return
+    const next = { ...mainTools, ...patch }
+    setMainTools(next)
+    void window.orc.setMainToolSettings(next).then(setMainTools)
+  }
   const [shortcut, setShortcut] = useState<{ state: 'idle' | 'busy' | 'created' | 'exists' | 'unsupported' | 'error'; message?: string }>({ state: 'idle' })
   const addToDesktop = async (): Promise<void> => {
     setShortcut({ state: 'busy' })
@@ -165,10 +173,24 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts }:
             {shortcut.message && shortcut.state !== 'busy' && (
               <p className={cn('text-xs leading-snug', shortcut.state === 'error' ? 'text-destructive' : 'text-muted-foreground')} data-testid="desktop-shortcut-status" role="status">{shortcut.message}</p>
             )}
+            <div className="space-y-1 pt-1 text-sm" data-testid="main-tool-settings">
+              <label className="flex items-center gap-2 text-muted-foreground">
+                <input type="checkbox" className="accent-primary" disabled={!mainTools} checked={mainTools?.skipMergeConfirm ?? false} onChange={(e) => setMainTool({ skipMergeConfirm: e.target.checked })} data-testid="skip-merge-confirm" />
+                Skip confirmation for merge_to_main
+              </label>
+              <label className="flex items-center gap-2 text-muted-foreground">
+                <input type="checkbox" className="accent-primary" disabled={!mainTools} checked={mainTools?.skipPushConfirm ?? false} onChange={(e) => setMainTool({ skipPushConfirm: e.target.checked })} data-testid="skip-push-confirm" />
+                Skip confirmation for push
+              </label>
+              <p className="text-xs leading-snug text-muted-foreground">The main session's merge/push tools ask you first unless skipped.</p>
+            </div>
           </Section>
           <div className="px-1.5 pt-1">
             <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" title={withHint('Keyboard shortcuts', 'shortcuts')} data-testid="open-shortcuts" onClick={() => { setOpen(false); onShortcuts() }}>
               <Keyboard /> Keyboard shortcuts
+            </Button>
+            <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" data-testid="open-rules" onClick={() => { setOpen(false); onRules() }}>
+              Rules
             </Button>
             <Button variant="ghost" size="sm" className="w-full justify-start text-sm text-muted-foreground" data-testid="open-accounts" onClick={() => { setOpen(false); onAccounts() }}>
               <UserRound /> Accounts

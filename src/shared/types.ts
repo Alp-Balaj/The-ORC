@@ -194,6 +194,8 @@ export interface SpaceView {
   notifications: boolean
   /** Verified queue missions are integrated into the ORC branch automatically. Default on. */
   autoIntegrate: boolean
+  /** Free text prepended to the coordinator's prompt and every lead brief in this space. */
+  briefPreamble: string
   /** A gate command guessed from the repo (e.g. "pnpm typecheck"), shown when gateCommand is null. */
   suggestedGate: string | null
   /** Onboarding finished for this repo (epoch ms), or null: The ORC has not enrolled it yet.
@@ -396,3 +398,23 @@ export interface MainSessionView {
   /** One line, e.g. "thinking" or "needs your permission". */
   activity: string
 }
+
+/** A main-session tool (merge_to_main / push) waiting for the human's one in-app confirmation. */
+export interface MainConfirmRequest {
+  id: string
+  tool: 'merge_to_main' | 'push'
+  title: string
+  /** What will be merged/pushed, one line each. */
+  detail: string[]
+}
+
+/** Per-tool opt-outs of the confirmation (default off: always confirm). */
+export interface MainToolSettings {
+  skipMergeConfirm: boolean
+  skipPushConfirm: boolean
+}
+
+/** Global rules (src/main/rules.ts): one suggestion waiting for the human's decision. */
+export type RuleSuggestionView = { id: string; op: 'add' | 'replace' | 'drop'; line?: number; currentText?: string; text?: string; why?: string; mission?: string; createdAt: number }
+/** The global rules file as the renderer sees it. */
+export type RulesView = { path: string; max: 10; rules: string[]; pending: RuleSuggestionView[]; configLinks: { label: string; configDir: string; importLine: string }[] }

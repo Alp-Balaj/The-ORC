@@ -205,6 +205,28 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await sleep(800)
   check('repo dashboard opens with main session and needs-you items', (await count('[data-testid=repo-dashboard]')) === 1 && (await count('[data-testid=dash-main]')) === 1 && (await count('[data-testid=dash-wait-item]')) > 0, String(await count('[data-testid=dash-wait-item]')))
   await shot('replay-repo-dashboard')
+  // History browser (usability-debate P6): seed two records in the space's records folder, open it from the dashboard, search.
+  {
+    const dir = missions.recordsDirFor?.(view(m1).repoPath)
+    if (dir) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, '2026-11-28 - verifier-gate.md'), '---\nproject: demo\ntype: mission\n---\n\n# 2026-11-28 - Mission verifier-gate\n\nRepository: `/tmp/demo`\n\n## Brief (2026-11-28 09:10)\n\nMake the verifier run once all workers are finished, and show its verdict in the mission header.\n\n## Tokens and time (2026-11-28 10:02)\n\n- Tokens: 1.2M\n- Time: 52 min\n\n## Done (2026-11-28 10:02)\n\n- `verifier.ts` gate wired\n- header shows **verdict**\n\n## Corrections (2026-11-28 10:05)\n\n- The verdict chip was first shown before the gate ran; fixed.\n')
+      writeFileSync(join(dir, '2026-11-25 - queue-pause.md'), '# 2026-11-25 - Mission queue-pause\n\n## Brief (2026-11-25 14:00)\n\nPause the backlog queue when plan usage passes the threshold.\n\n## Done (2026-11-25 15:00)\n\n- queue pauses at 80 percent\n')
+    }
+    await js(`document.querySelector('[data-testid=dash-open-history]')?.click()`)
+    await sleep(900)
+    check('history browser lists the seeded records', (await count('[data-testid=history-row]')) >= 2, String(await count('[data-testid=history-row]')))
+    await js(`[...document.querySelectorAll('[data-testid=history-row]')].find((r) => r.textContent.includes('verifier-gate'))?.click()`)
+    await sleep(600)
+    check('history detail pulls out stats and corrections', (await count('[data-testid=history-stats]')) === 1 && (await count('[data-testid=history-corrections]')) === 1)
+    await shot('replay-history-browser')
+    await js(`(() => { const i = document.querySelector('[data-testid=history-search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'queue plan usage'); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await sleep(900)
+    check('history search shows ranked hits', (await count('[data-testid=history-row]')) >= 1, String(await count('[data-testid=history-row]')))
+    await shot('replay-history-search')
+    await js(`document.querySelector('[data-testid=history-back]')?.click()`)
+    await sleep(400)
+  }
   await js(`${missionRow(m1)}?.click()`)
   await sleep(500)
   hook(m1, 'tests', { hook_event_name: 'SubagentStop' })
@@ -675,7 +697,7 @@ async function namesTreeSteps(c: ReplayCtx, start: (repoPath: string, name: stri
   await shot('tree-names-waiting-on-leads')
   // The default fit shows full cards (at or above SemanticZoom 0.6) with the coordinator's status.
   const fitView = await js<{ zoom: number; coord: string }>(`(() => ({ zoom: +(/scale\\(([\\d.]+)\\)/.exec(document.querySelector('.react-flow__viewport')?.style.transform ?? '')?.[1] ?? -1), coord: document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.textContent ?? '' }))()`)
-  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && fitView.coord.includes('waiting on leads'), JSON.stringify(fitView))
+  c.check('names tree: the default fit shows full cards', fitView.zoom >= 0.6 && /waiting on leads/i.test(fitView.coord), JSON.stringify(fitView))
   // Zoomed in, the card labels (middle-shortened) are readable, but the tree is wider than the pane:
   // log them, then fit again so the last state shows every node.
   for (let i = 0; i < 3; i++) { await js(`document.querySelector('[aria-label="Zoom in"]')?.click()`); await sleep(250) }

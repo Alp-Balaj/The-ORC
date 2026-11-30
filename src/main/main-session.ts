@@ -9,10 +9,14 @@ import type { Launcher } from './missions.ts'
 import { renameOver } from './rename-over.ts'
 import type { TerminalHost } from './terminals.ts'
 
-/** Read-only tools the main session may use without a prompt: mission status, history, messages. */
+/** Tools the main session may use without a prompt: mission status, history, messages. merge_to_main and push
+ *  still wait for the human's confirmation in the app. */
 const MainAllowTools = [
   'mcp__orc__list_missions',
   'mcp__orc__start_mission',
+  'mcp__orc__merge_to_main',
+  'mcp__orc__push',
+  'mcp__orc__missions_summary',
   'mcp__orc__search_history',
   'SendMessage',
   'ListAgents'

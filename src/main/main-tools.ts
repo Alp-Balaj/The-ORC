@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import type { MainConfirmRequest, MainToolSettings, MissionView } from '../shared/types.ts'
+import { settledStatus } from '../shared/types.ts'
+import { renameOver } from './rename-over.ts'
+
+/** Confirmations the main session's tools (merge_to_main, push) wait on. The oldest pending request
+ *  is what the renderer shows; answer(id, ok) resolves the tool call that asked. */
+export class MainConfirms {
+  private queue: { req: MainConfirmRequest; resolve: (ok: boolean) => void }[] = []
+  private readonly emit: (r: MainConfirmRequest | null) => void
+
+  constructor(emit: (r: MainConfirmRequest | null) => void) {
+    this.emit = emit
+  }
+
+  requestConfirm(req: Omit<MainConfirmRequest, 'id'>): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.queue.push({ req: { ...req, id: randomUUID() }, resolve })
+      this.publish()
+    })
+  }
+
+  answer(id: string, ok: boolean): void {
+    const i = this.queue.findIndex((p) => p.req.id === id)
+    if (i < 0) return
+    const [done] = this.queue.splice(i, 1)
+    done.resolve(ok)
+    this.publish()
+  }
+
+  private publish(): void {
+    this.emit(this.queue[0]?.req ?? null)
+  }
+}
+
+const DefaultMainToolSettings: MainToolSettings = { skipMergeConfirm: false, skipPushConfirm: false }
+
+/** Both opt-outs default to off (always confirm). A missing or unreadable file means the defaults. */
+export function readMainToolSettings(file: string): MainToolSettings {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<MainToolSettings> | null
+    return {
+      skipMergeConfirm: parsed?.skipMergeConfirm === true,
+      skipPushConfirm: parsed?.skipPushConfirm === true
+    }
+  } catch {
+    return { ...DefaultMainToolSettings }
+  }
+}
+
+export function writeMainToolSettings(file: string, s: MainToolSettings): MainToolSettings {
+  const clean: MainToolSettings = { skipMergeConfirm: s.skipMergeConfirm === true, skipPushConfirm: s.skipPushConfirm === true }
+  writeFileSync(`${file}.tmp`, JSON.stringify(clean))
+  renameOver(`${file}.tmp`, file)
+  return clean
+}
+
+/** Cross-mission status for the main sessions: what waits on the human, what runs, what is done.
+ *  Self-contained on purpose: the swap point for the future communication package. */
+export function missionsSummary(views: MissionView[]): string {
+  const waiting: string[] = []
+  const running: string[] = []
+  const done: string[] = []
+  for (const m of views) {
+    const where = `${m.name} (${m.repoPath})`
+    if (m.integrateError) waiting.push(`${where}: integration into the ORC branch failed: ${m.integrateError.message}`)
+    if (m.split?.status === 'pending') waiting.push(`${where}: the split waits for the human's approval`)
+    if (m.integrated && !m.mergedToMain) waiting.push(`${where}: on the ORC branch, ready for Merge to main`)
+    if (m.mergedToMain) done.push(`${where}: merged to main`)
+    else if (m.readyHold) running.push(`${where}: held (${m.readyHold.reason ?? 'more requests expected'})`)
+    if (m.state === 'stopped' && !m.mergedToMain) done.push(`${where}: stopped`)
+    for (const a of m.agents) {
+      if (a.dismissed) continue
+      const line = `${a.sessionName} (${where}): ${a.question ? `asks "${a.question}"` : a.activity || a.status}`
+      if (a.status === 'needs-you' || a.question) waiting.push(line)
+      else if (a.exitKind === 'crashed') waiting.push(`${a.sessionName} (${where}): crashed${a.exitCode != null ? ` (exit ${a.exitCode})` : ''}`)
+      else if (a.merge === 'conflict') waiting.push(`${a.sessionName} (${where}): conflicts with merged work`)
+      else if (a.status === 'working' || a.status === 'starting') running.push(line)
+      else if (a.status === 'exited') continue
+      else {
+        const s = settledStatus({ subagents: a.status === 'waiting' ? 1 : 0, doneSummary: a.doneSummary, merge: a.merge })
+        if (s === 'waiting') running.push(line)
+        else done.push(line)
+      }
+    }
+  }
+  const section = (title: string, lines: string[]): string => [title, ...(lines.length ? lines.map((l) => `- ${l}`) : ['- (none)'])].join('\n')
+  if (!views.length) return 'No missions yet.'
+  return [section('WAITING ON YOU', waiting), section('RUNNING', running), section('DONE', done)].join('\n\n')
+}

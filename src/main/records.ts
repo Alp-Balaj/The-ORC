@@ -76,21 +76,20 @@ export function appendRecord(
   return file
 }
 
-/** Body of the "Usage" section: wall-clock time plus tokens per mission and per agent.
- *  `agents` is what missions.ts already holds (name, tokens from tokens.ts); `endedAt` defaults to now. */
-export function usageBody(agents: { name: string; role?: string; tokens: number }[], createdAt: number, endedAt = Date.now()): string {
-  const total = agents.reduce((n, a) => n + a.tokens, 0)
-  const lines = [`Wall-clock: ${formatDuration(endedAt - createdAt)}`, `Tokens: ${formatTokens(total)} total (input + cache writes + output)`]
-  for (const a of agents) lines.push(`- ${a.name}${a.role ? ` (${a.role})` : ''}: ${formatTokens(a.tokens)}`)
-  return lines.join('\n')
-}
-
 /** Body of the "Corrections" section, or null when there is nothing (then omit the section).
- *  Items: send-backs, steering notes, the coordinator's Corrections note. One line each, max 12. */
+ *  Curated: items come from the coordinator's `corrections` list only. One line each, max 12, 300 chars. */
 export function correctionsBody(items: (string | null | undefined)[]): string | null {
   const clean = items.map((i) => (i ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
   if (clean.length === 0) return null
   const shown = clean.slice(0, 12).map((i) => `- ${i.length > 300 ? i.slice(0, 299) + '…' : i}`)
   if (clean.length > 12) shown.push(`- (+${clean.length - 12} more)`)
   return shown.join('\n')
+}
+
+/** Body of the "Usage" section: wall-clock time plus tokens per mission and per agent. */
+export function usageBody(agents: { name: string; role?: string; tokens: number }[], createdAt: number, endedAt = Date.now()): string {
+  const total = agents.reduce((n, a) => n + a.tokens, 0)
+  const lines = [`Wall-clock: ${formatDuration(endedAt - createdAt)}`, `Tokens: ${formatTokens(total)} total (input + cache writes + output)`]
+  for (const a of agents) lines.push(`- ${a.name}${a.role ? ` (${a.role})` : ''}: ${formatTokens(a.tokens)}`)
+  return lines.join('\n')
 }

@@ -4,14 +4,20 @@ import { guardWindow, openExternal } from './open-external.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import type { AutopilotPatch, MissionView, PermissionMode, StartMissionRequest } from '../shared/types.ts'
+import type { AutopilotPatch, MainToolSettings, MissionView, PermissionMode, RulesView, StartMissionRequest } from '../shared/types.ts'
 import { isMainSessionTerminal, mainSessionTerminalId } from '../shared/types.ts'
 import type { SpacePatch } from '../preload/index.ts'
 import { ControlServer } from './control-server.ts'
 import { HistoryIndex } from './history-index.ts'
+import { registerHistoryBrowserIpc } from './history-browser.ts'
 import { renameOver } from './rename-over.ts'
+import { claudeAccounts } from './claude-accounts.ts'
+import { configLinks, cleanText, proposeEditsPrompt, rememberPrompt, RuleStore } from './rules.ts'
+import { pastRecords } from './records.ts'
 import { Missions } from './missions.ts'
 import { MainSession } from './main-session.ts'
+import { MainConfirms, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
+import * as missionGit from './mission-git.ts'
 import { startStatusPoller } from './agent-status.ts'
 import { runSmoke } from './smoke.ts'
 import { fakeLauncher } from './smoke-replay.ts'
@@ -106,8 +112,14 @@ const missions = new Missions(terminals, (views) => {
   notifier.onMissions(views)
 })
 const appRunner = new AppRunner(terminals, (run) => send('app:changed', run))
+/** Main-session tools that the human must confirm in the app (merge_to_main, push). */
+const mainConfirms = new MainConfirms((r) => send('main-confirm:changed', r))
+function mainToolSettingsFile(): string {
+  return join(app.getPath('userData'), 'main-tool-settings.json')
+}
 missions.gateCommandFor = (repo) => spaces.gateCommand(repo)
 missions.autoIntegrateFor = (repo) => spaces.autoIntegrate(repo)
+missions.briefPreambleFor = (repo) => spaces.briefPreamble(repo)
 missions.idleStopMinutesFor = (repo) => spaces.idleStopMinutes(repo)
 missions.liveLimitFor = (repo) => spaces.maxLive(repo)
 missions.recordsDirFor = (repo) => spaces.recordsPath(repo)
@@ -252,8 +264,17 @@ const control = new ControlServer({
   askHuman: (c, q, o) => missions.askHuman(c, q, o),
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
-  integrateMission: (c) => missions.integrateMission(c),
+  integrateMission: (c, corr) => missions.integrateMission(c, corr),
   setReady: (c, r, why) => missions.setReady(c, r, why),
+  suggestRule: (c, input) => {
+    const info = missions.callerInfo(c)
+    if (!info) return 'suggest_rule: unknown caller (no mission found for this session).'
+    if (info.role !== 'coordinator') return 'suggest_rule: refused. Only the mission coordinator suggests rules; tell your coordinator instead.'
+    const r = rules.suggest({ ...input, mission: info.missionName, missionId: info.missionId })
+    return r.ok
+      ? 'Pending: the human reviews this rule suggestion in The ORC. You will get a message starting with [The ORC] when they accept or dismiss it. Until then the rule is not saved.'
+      : `Not suggested: ${r.error}`
+  },
   searchHistory: (c, query, limit) => {
     const main = mainByTerminal(c)
     if (main) return historyIdx().search({ recordsDir: spaces.recordsPath(main.repoPath), repoRoot: main.repoPath, query, limit: limit ?? undefined })
@@ -273,7 +294,51 @@ const control = new ControlServer({
   listMissions: (c) => {
     const main = mainByTerminal(c)
     if (!main) return 'list_missions: refused. Only a repo\'s main session lists missions.'
-    return missionsText(main.repoPath)
+    return `${missionsText(main.repoPath)}\n\n${missionsSummary(missions.views())}`
+  },
+  missionsSummary: (c) => {
+    if (!mainByTerminal(c)) return 'missions_summary: refused. Only a repo\'s main session reads the summary.'
+    return missionsSummary(missions.views())
+  },
+  mergeToMain: async (c) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'merge_to_main: refused. Only a repo\'s main session merges to main.'
+    const repo = main.repoPath
+    if (!readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
+      const diff = await missions.orcDiff(repo)
+      const ok = await mainConfirms.requestConfirm({
+        tool: 'merge_to_main',
+        title: `Merge to main in ${basename(repo)}?`,
+        detail: diff
+          ? [`${diff.head} into ${diff.base}`, `${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files.length} file${diff.files.length === 1 ? '' : 's'}`]
+          : ['The ORC branch into main']
+      })
+      if (!ok) return 'cancelled by human'
+    }
+    return (await mergeMainNow(repo)).message
+  },
+  pushBranch: async (c, branch) => {
+    const main = mainByTerminal(c)
+    if (!main) return 'push: refused. Only a repo\'s main session pushes.'
+    const repo = main.repoPath
+    const target = await missions.pushTarget(repo)
+    if (!target) return 'push: the repo is unavailable.'
+    if (!target.remote) return 'push: no remote configured. Add one with `git remote add origin <url>`.'
+    const name = branch ?? target.branch
+    const isMain = name === target.branch
+    if (!readMainToolSettings(mainToolSettingsFile()).skipPushConfirm) {
+      const ok = await mainConfirms.requestConfirm({
+        tool: 'push',
+        title: `Push ${name} to ${target.remote}?`,
+        detail: [
+          `Branch ${name} to remote ${target.remote}`,
+          isMain && target.ahead != null ? `${target.ahead} commit${target.ahead === 1 ? '' : 's'} ahead of the remote` : 'Commits ahead: not counted for this branch'
+        ]
+      })
+      if (!ok) return 'cancelled by human'
+    }
+    const r = isMain ? await missions.pushMain(repo) : await missionGit.pushBranch(repo, name)
+    return r.message
   },
   startMission: async (c, repoPath, name, brief) => {
     const main = mainByTerminal(c)
@@ -344,6 +409,23 @@ autopilots = new Autopilots({
   file: smoke ? null : join(app.getPath('userData'), 'autopilot.json')
 })
 const autopilot = autopilots
+// Global rules file (src/main/rules.ts): smoke runs keep it in their out dir.
+let ruleLinks = configLinks(join(smoke ?? app.getPath('userData'), 'rules.md'), [{ name: 'Default', configDir: null }])
+const rules = new RuleStore(join(smoke ?? app.getPath('userData'), 'rules.md'))
+rules.init()
+rules.onChange = () => send('rules:changed', { ...rules.view(), configLinks: ruleLinks })
+// A decision goes to the coordinator that made the suggestion; if it is gone, nothing is sent.
+rules.onDecided = (outcome, summary, missionId) => {
+  if (missionId) missions.messageCoordinator(missionId, `[The ORC] Rule suggestion ${outcome}: ${summary}.`)
+}
+async function rulesView(): Promise<RulesView> {
+  const accounts = await claudeAccounts.list()
+  ruleLinks = configLinks(rules.file, accounts.map((a) => ({ name: a.name, configDir: claudeAccounts.configDirOf(a.id) })))
+  return { ...rules.view(), configLinks: ruleLinks }
+}
+function coordinatorNote(missionId: string, text: string): { ok: boolean; error?: string } {
+  return missions.messageCoordinator(missionId, text) ? { ok: true } : { ok: false, error: "The mission's coordinator is not running." }
+}
 if (smoke) {
   // A hidden window stops producing frames after a while; screenshots then never arrive.
   app.commandLine.appendSwitch('disable-renderer-backgrounding')
@@ -465,11 +547,16 @@ ipcMain.handle('missions:answer-question', (_e, id: string, agent: string, answe
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
 ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))
 ipcMain.handle('orc:diff', (_e, repo: string) => missions.orcDiff(repo))
-ipcMain.handle('orc:merge-to-main', async (_e, repo: string) => {
+ipcMain.handle('orc:merge-to-main', (_e, repo: string) => mergeMainNow(repo))
+/** Merge to main: the owner's button and the merge_to_main tool both run this. */
+async function mergeMainNow(repo: string): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[] }> {
   // Merged missions' worktrees are removed after the merge; on Windows a running app would hold one open.
   for (const m of missions.views()) if (m.repoPath === repo && m.integrated && !m.mergedToMain) await appRunner.stopFor(m.id)
   return missions.mergeToMain(repo)
-})
+}
+ipcMain.handle('main-confirm:answer', (_e, id: string, ok: boolean) => mainConfirms.answer(id, ok))
+ipcMain.handle('main-tool-settings:get', () => readMainToolSettings(mainToolSettingsFile()))
+ipcMain.handle('main-tool-settings:set', (_e, s: MainToolSettings) => writeMainToolSettings(mainToolSettingsFile(), s))
 ipcMain.handle('orc:update-from-main', (_e, repo: string) => missions.updateFromMain(repo))
 ipcMain.handle('github:status', () => githubStatus())
 ipcMain.handle('github:connect', () => githubConnect())
@@ -485,6 +572,7 @@ ipcMain.handle('spaces:set-gate', (_e, root: string, command: string | null) => 
   send('spaces:changed', spaces.list())
 })
 ipcMain.handle('spaces:list', () => spaces.list())
+registerHistoryBrowserIpc(ipcMain, { index: historyIdx, recordsDir: (repo) => spaces.recordsPath(repo) })
 ipcMain.handle('queue:list', () => queue.list())
 ipcMain.handle('queue:add', async (_e, root: string, title: string, details: string) => {
   const space = await spaces.add(root)
@@ -497,6 +585,22 @@ ipcMain.handle('queue:clear', (_e, root: string, scope: 'done' | 'all') => queue
 ipcMain.handle('queue:reorder', (_e, root: string, ids: string[]) => queue.reorder(root, ids))
 ipcMain.handle('queue:start', (_e, root: string, permissionMode: PermissionMode) => queue.start(root, permissionMode))
 ipcMain.handle('queue:pause', (_e, root: string) => queue.pause(root))
+ipcMain.handle('rules:get', () => rulesView())
+ipcMain.handle('rules:accept', (_e, id: string) => rules.accept(id))
+ipcMain.handle('rules:dismiss', (_e, id: string) => rules.dismiss(id))
+ipcMain.handle('rules:edit', (_e, line: number, text: string) => rules.editLine(line, text))
+ipcMain.handle('rules:delete', (_e, line: number) => rules.deleteLine(line))
+ipcMain.handle('rules:remember', (_e, missionId: string, text: string) => {
+  const t = cleanText(text)
+  return t.ok ? coordinatorNote(missionId, rememberPrompt(t.text, rules.view().rules)) : { ok: false, error: t.error }
+})
+ipcMain.handle('rules:propose-edits', (_e, missionId: string, n?: number) => {
+  const m = missions.views().find((v) => v.id === missionId)
+  if (!m) return { ok: false, error: 'Unknown mission.' }
+  const count = n && n > 0 ? Math.min(n, 20) : 5
+  const records = pastRecords(spaces.recordsPath(m.repoPath), null, count)
+  return coordinatorNote(missionId, proposeEditsPrompt(rules.view().rules, records, count))
+})
 ipcMain.handle('autopilot:list', () => autopilot.list())
 ipcMain.handle('autopilot:set', (_e, root: string, patch: AutopilotPatch) => autopilot.set(root, patch))
 ipcMain.handle('usage:get', () => planUsage.view())
