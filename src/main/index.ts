@@ -31,7 +31,7 @@ import { Queues } from './queue.ts'
 import { Autopilots } from './autopilot.ts'
 import { PlanUsage } from './plan-usage.ts'
 import { registerClaudeAccountsIpc } from './claude-accounts-ipc.ts'
-import { registerAppUpdateIpc } from './app-update.ts'
+import { registerAppUpdateIpc, setBeforeForcedExit } from './app-update.ts'
 import { registerDesktopShortcutIpc } from './desktop-shortcut.ts'
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from './github-account.ts'
 
@@ -761,6 +761,13 @@ app.whenReady().then(async () => {
 })
 // app.quit() and Ctrl+Q skip window-all-closed and go through before-quit: save there too,
 // before sessions are killed, then freeze.
+setBeforeForcedExit(() => {
+  saveNow()
+  frozen = true
+  appRunner.shutdown()
+  missions.shutdown()
+  control.close()
+})
 app.on('before-quit', () => {
   saveNow()
   frozen = true
