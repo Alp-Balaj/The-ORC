@@ -90,3 +90,18 @@ P8 auto-send and re-verify is **dropped**: unbounded cost, unverified that faile
 - **Auto-learning (Alp's seed idea):** advocate and critic both argue against "archive everything / learn automatically": records plus `search_history` already capture what happened (`docs/history` is ~176 files), tagging a post-`report_done` prompt as a correction is noisy (it is usually a new task), and auto-rules drift and get obeyed over the fresh brief. Alp chose curated rules with coordinator suggestions, which matches this. The advocate would still build an event log if Alp reports many repeated corrections.
 - **App-owned injection vs symlink:** the advocate argued injection (needed once a second account is used); with one account Alp's answer settles it for now. Residual advocate position: revisit when accounts change.
 - **Usability credit:** the critic holds the archive counts as a usability win only if it removes a correction Alp actually repeats; the advocate holds it is a cheap bet worth phase 1 regardless. Unresolved pending open question 1.
+
+## Alp's decisions (2026-11-30)
+
+These supersede the ranking and deferrals above where they conflict.
+
+- **Worst pain: lack of communication.** Being asked for feedback, not knowing whether things have finished, not knowing what he is waiting for.
+- **New top priority: the "communication package"**, ranked above P2 and P7:
+  - P3 structured `report_done`;
+  - P11 "since you were away" line;
+  - P5 `ask_human` answer buttons (un-deferred);
+  - P10 stuck-lead detector (un-deferred);
+  - one clear waiting-on-you / running / done status on every mission and lead.
+- **Archive:** one global rules file, hard cap of 10 lines. When it is full, the coordinator proposes a merge or drop to add a rule. Every account's `CLAUDE.md` points at it; space rules stay in each repo's `CLAUDE.md`. Alp curates, the coordinator suggests edits. First rule: "always tell me what you're waiting on and whether you're done."
+- **New P13: the main session becomes Alp's primary session**, with app-run MCP tools `merge_to_main` and `push` (reusing `pushBranch`/`pushRemote` in `mission-git.ts`), one in-app confirmation each, and no raw git access (the git deny stays).
+- **Scope:** "go all out, exclude nothing." Work starts in waves; the rest, including the deferred items (P6, P9 templates, etc.), is queued.
