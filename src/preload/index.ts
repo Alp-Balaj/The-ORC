@@ -1,5 +1,6 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
-import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest } from '../shared/types.ts'
+import type { VerifierOverride } from '../shared/read-only.ts'
+import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest, VerifierBlockView } from '../shared/types.ts'
 import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
@@ -32,7 +33,8 @@ const api = {
   mainSession: (repoPath: string): Promise<MainSessionView> => ipcRenderer.invoke('main:get', repoPath),
   /** The main session's pending confirmation (merge_to_main, push), or null when none. */
   onMainConfirm: (cb: (r: MainConfirmRequest | null) => void) => listen<[MainConfirmRequest | null]>('main-confirm:changed', cb),
-  answerMainConfirm: (id: string, ok: boolean): Promise<void> => ipcRenderer.invoke('main-confirm:answer', id, ok),
+  /** `override` ({override:true, reason}) is required when the request's verifierBlocks has a blocking (FAIL) entry. */
+  answerMainConfirm: (id: string, ok: boolean, override?: VerifierOverride): Promise<void> => ipcRenderer.invoke('main-confirm:answer', id, ok, override),
   getMainToolSettings: (): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:get'),
   setMainToolSettings: (s: MainToolSettings): Promise<MainToolSettings> => ipcRenderer.invoke('main-tool-settings:set', s),
   /** Fires with the view of whichever repo's main session changed (view.repoPath). */
@@ -54,7 +56,10 @@ const api = {
   updateSpace: (root: string, patch: SpacePatch): Promise<void> => ipcRenderer.invoke('spaces:update', root, patch),
   decideSplit: (id: string, approve: boolean, note: string | null): Promise<void> => ipcRenderer.invoke('missions:decide-split', id, approve, note),
   /** Checkpointed: approves the mission's diff review; integrate_mission then merges it into the ORC branch. */
-  approveReview: (id: string): Promise<void> => ipcRenderer.invoke('missions:approve-review', id),
+  /** FAIL verdict: pass override {override:true, reason}; resolves with verifierBlock set when refused. */
+  approveReview: (id: string, override?: VerifierOverride): Promise<{ ok: boolean; message: string; pending?: boolean; verifierBlock?: VerifierBlockView }> => ipcRenderer.invoke('missions:approve-review', id, override),
+  /** HUMAN ONLY: switch read-only on/off. confirmation.confirmed must be true (else refused). Lifting: new workers are unrestricted; running sessions keep rm/mv/cp/sed -i/dotnet ef denied until restarted. */
+  setMissionReadOnly: (id: string, readOnly: boolean, confirmation: { confirmed: boolean; reason?: string }): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('missions:set-read-only', id, readOnly, confirmation),
   stopWorker: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:stop-worker', id, agent),
   workerDiff: (id: string, agent: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:worker-diff', id, agent),
   dismissAgent: (id: string, agent: string): Promise<void> => ipcRenderer.invoke('missions:dismiss-agent', id, agent),
@@ -68,11 +73,11 @@ const api = {
   answerQuestion: (id: string, agent: string, answer: string): Promise<void> => ipcRenderer.invoke('missions:answer-question', id, agent, answer),
   runVerifier: (id: string): Promise<void> => ipcRenderer.invoke('missions:run-verifier', id),
   /** Integrates a mission into its repo's ORC branch. */
-  integrate: (id: string): Promise<{ ok: boolean; message: string; files?: string[] }> => ipcRenderer.invoke('missions:integrate', id),
+  integrate: (id: string, override?: VerifierOverride): Promise<{ ok: boolean; message: string; files?: string[]; verifierBlock?: VerifierBlockView }> => ipcRenderer.invoke('missions:integrate', id, override),
   /** What Merge to main would bring: main...ORC branch. */
   orcDiff: (repo: string): Promise<DiffView | null> => ipcRenderer.invoke('orc:diff', repo),
   /** Merges the repo's ORC branch into main and clears out the missions now in main. */
-  mergeToMain: (repo: string): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[] }> => ipcRenderer.invoke('orc:merge-to-main', repo),
+  mergeToMain: (repo: string, override?: VerifierOverride): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[]; verifierBlocks?: VerifierBlockView[] }> => ipcRenderer.invoke('orc:merge-to-main', repo, override),
   /** Merges main into the ORC branch (the way forward when Merge to main is blocked by main moving). */
   updateFromMain: (repo: string): Promise<{ ok: boolean; message: string; files?: string[] }> => ipcRenderer.invoke('orc:update-from-main', repo),
   /** The branch Push to GitHub would push, and its remote (null: none configured). */
