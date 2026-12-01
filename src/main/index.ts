@@ -16,6 +16,7 @@ import { claudeAccounts } from './claude-accounts.ts'
 import { configLinks, cleanText, proposeEditsPrompt, rememberPrompt, RuleStore } from './rules.ts'
 import { pastOutcomes, pastRecords } from './records.ts'
 import { Missions } from './missions.ts'
+import { detectReadOnlyBrief, validOverride, type VerifierOverride } from '../shared/read-only.ts'
 import { MainSession } from './main-session.ts'
 import { MainConfirms, lifecycleOf, missionsSummary, readMainToolSettings, writeMainToolSettings } from './main-tools.ts'
 import * as missionGit from './mission-git.ts'
@@ -272,7 +273,7 @@ const control = new ControlServer({
   roleOf: (c) => (mainByTerminal(c) ? 'main' : (missions.callerInfo(c)?.role ?? null)),
   spawnAgent: (c, n, t) => missions.spawnAgent(c, n, t),
   reportDone: (c, s, x) => missions.reportDone(c, s, x),
-  askHuman: (c, q, o) => missions.askHuman(c, q, o),
+  askHuman: (c, q, o, scope) => missions.askHuman(c, q, o, scope),
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c, corr) => missions.integrateMission(c, corr),
@@ -331,18 +332,27 @@ const control = new ControlServer({
     const main = mainByTerminal(c)
     if (!main) return 'merge_to_main: refused. Only a repo\'s main session merges to main.'
     const repo = main.repoPath
-    if (!readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
+    // A FAIL verdict always needs the human's confirmation with a written reason, even with the confirm opt-out.
+    const blocks = await missions.mergeBlocks(repo)
+    const hard = blocks.some((b) => b.blocking)
+    let override: VerifierOverride | undefined
+    if (hard || !readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
       const diff = await missions.orcDiff(repo)
-      const ok = await mainConfirms.requestConfirm({
+      const res = await mainConfirms.requestOverridable({
         tool: 'merge_to_main',
         title: `Merge to main in ${basename(repo)}?`,
         detail: diff
           ? [`${diff.head} into ${diff.base}`, `${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files.length} file${diff.files.length === 1 ? '' : 's'}`]
-          : ['The ORC branch into main']
+          : ['The ORC branch into main'],
+        ...(blocks.length ? { verifierBlocks: blocks } : {})
       })
-      if (!ok) return 'cancelled by human'
+      if (!res.ok) return 'cancelled by human'
+      if (hard) {
+        if (!validOverride(res.override)) return 'cancelled: the Verifier verdict is FAIL and the human gave no override reason'
+        override = res.override
+      }
     }
-    return (await mergeMainNow(repo)).message
+    return (await mergeMainNow(repo, override)).message
   },
   pushBranch: async (c, branch) => {
     const main = mainByTerminal(c)
@@ -367,15 +377,18 @@ const control = new ControlServer({
     const r = isMain ? await missions.pushMain(repo) : await missionGit.pushBranch(repo, name)
     return r.message
   },
-  startMission: async (c, repoPath, name, brief) => {
+  startMission: async (c, repoPath, name, brief, opts) => {
     const main = mainByTerminal(c)
     if (!main) return 'start_mission: refused. Only a repo\'s main session starts missions.'
     // Kept compatible: the repo path is still accepted, but only this session's own repo.
     if (repoPath && repoPath !== main.repoPath) return `start_mission: refused. This main session only starts missions in its own repo (${main.repoPath}), not ${repoPath}.`
     repoPath = main.repoPath
+    // suggestReadOnly: an obviously analysis-only brief with no explicit read_only choice is not started until the human decides.
+    const hit = opts?.readOnly === undefined ? detectReadOnlyBrief(brief) : null
+    if (hit) return `start_mission: NOT started. suggestReadOnly: the brief says "${hit}", which sounds like a read-only (analysis/audit) mission. Ask the human whether it should be READ-ONLY (The ORC then blocks every code write; only they can lift it). Then call start_mission again with read_only:true (optionally report_path, default docs/audit/), or read_only:false if they say it may change code.`
     try {
-      const id = await missions.startMission({ repoPath, name, brief, permissionMode: main.permissionModeInUse() })
-      return `Started mission "${name}" (id ${id}) in ${repoPath}. Its coordinator "${name}/coordinator" starts with the brief.`
+      const id = await missions.startMission({ repoPath, name, brief, permissionMode: main.permissionModeInUse(), readOnly: opts?.readOnly === true, reportPath: opts?.reportPath })
+      return `Started ${opts?.readOnly ? 'READ-ONLY ' : ''}mission "${name}" (id ${id}) in ${repoPath}. Its coordinator "${name}/coordinator" starts with the brief.`
     } catch (err) {
       return `start_mission: ${err instanceof Error ? err.message : String(err)}`
     }
@@ -569,7 +582,9 @@ ipcMain.handle('spaces:update', (_e, root: string, patch: SpacePatch) => {
   send('spaces:changed', spaces.list())
 })
 ipcMain.handle('missions:decide-split', (_e, id: string, approve: boolean, note: string | null) => missions.decideSplit(id, approve, note))
-ipcMain.handle('missions:approve-review', (_e, id: string) => missions.approveReview(id))
+ipcMain.handle('missions:approve-review', (_e, id: string, override?: VerifierOverride) => missions.approveReview(id, override))
+/** HUMAN ONLY: switch a mission's read-only mode. `confirmation.confirmed` must be true. */
+ipcMain.handle('missions:set-read-only', (_e, id: string, readOnly: boolean, confirmation: { confirmed: boolean; reason?: string }) => missions.setReadOnly(id, readOnly, confirmation))
 ipcMain.handle('missions:stop-worker', (_e, id: string, agent: string) => missions.stopWorker(id, agent))
 ipcMain.handle('missions:worker-diff', (_e, id: string, agent: string) => missions.workerDiff(id, agent))
 ipcMain.handle('missions:dismiss-agent', (_e, id: string, agent: string) => missions.dismissAgent(id, agent))
@@ -582,17 +597,19 @@ ipcMain.handle('missions:request-changes', (_e, id: string, note: string) => mis
 ipcMain.handle('missions:send-verifier-findings', (_e, id: string) => missions.sendVerifierFindings(id))
 ipcMain.handle('missions:answer-question', (_e, id: string, agent: string, answer: string) => missions.answerQuestion(id, agent, answer))
 ipcMain.handle('missions:run-verifier', (_e, id: string) => missions.runVerifier(id))
-ipcMain.handle('missions:integrate', (_e, id: string) => missions.integrate(id))
+ipcMain.handle('missions:integrate', (_e, id: string, override?: VerifierOverride) => missions.integrate(id, { override }))
 ipcMain.handle('missions:integration-diff', (_e, id: string, n: number) => missions.integrationDiff(id, n))
 ipcMain.handle('orc:diff', (_e, repo: string) => missions.orcDiff(repo))
-ipcMain.handle('orc:merge-to-main', (_e, repo: string) => mergeMainNow(repo))
+ipcMain.handle('orc:merge-to-main', (_e, repo: string, override?: VerifierOverride) => mergeMainNow(repo, override))
 /** Merge to main: the owner's button and the merge_to_main tool both run this. */
-async function mergeMainNow(repo: string): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[] }> {
+async function mergeMainNow(repo: string, override?: VerifierOverride): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[]; verifierBlocks?: import('../shared/types.ts').VerifierBlockView[] }> {
+  // A FAIL verdict is refused up front, before anything is stopped.
+  if (!validOverride(override) && (await missions.mergeBlocks(repo)).some((b) => b.blocking)) return missions.mergeToMain(repo)
   // Merged missions' worktrees are removed after the merge; on Windows a running app would hold one open.
   for (const m of missions.views()) if (m.repoPath === repo && m.integrated && !m.mergedToMain) await appRunner.stopFor(m.id)
-  return missions.mergeToMain(repo)
+  return missions.mergeToMain(repo, override)
 }
-ipcMain.handle('main-confirm:answer', (_e, id: string, ok: boolean) => mainConfirms.answer(id, ok))
+ipcMain.handle('main-confirm:answer', (_e, id: string, ok: boolean, override?: VerifierOverride) => mainConfirms.answer(id, ok, override))
 ipcMain.handle('main-tool-settings:get', () => readMainToolSettings(mainToolSettingsFile()))
 ipcMain.handle('main-tool-settings:set', (_e, s: MainToolSettings) => writeMainToolSettings(mainToolSettingsFile(), s))
 ipcMain.handle('orc:update-from-main', (_e, repo: string) => missions.updateFromMain(repo))

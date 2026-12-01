@@ -25,7 +25,7 @@ export interface ControlHandlers {
   spawnAgent(caller: string, name: string, task: string): Promise<string>
   /** Workers and merge agents: returns the reply for the caller (a coordinator is pointed to SendMessage). */
   reportDone(caller: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): string
-  askHuman(caller: string, question: string, options?: string[]): void
+  askHuman(caller: string, question: string, options?: string[], scopeChange?: boolean): void
   /** Coordinator only: ends a finished worker's session. Returns the reply for the caller. */
   stopAgent(caller: string, name: string, reason: string | null): string
   /** Plan check: the coordinator's proposed worker split (name + task each). */
@@ -52,7 +52,7 @@ export interface ServerHandlers extends ControlHandlers {
   /** Main session only: a read-only overview of every mission and space. */
   listMissions(caller: string): Promise<string> | string
   /** Main session only: starts a mission in a space with the main session's permission mode. */
-  startMission(caller: string, repoPath: string, name: string, brief: string): Promise<string>
+  startMission(caller: string, repoPath: string, name: string, brief: string, opts?: { readOnly?: boolean; reportPath?: string }): Promise<string>
   /** Main session only: merges the repo's ORC branch into main after the human confirms. */
   mergeToMain(caller: string): Promise<string>
   /** Main session only: pushes a branch (null: the main branch) after the human confirms. */
@@ -143,11 +143,12 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       description: 'Ask the human something you cannot resolve. End your turn after.',
       inputSchema: {
         question: z.string().min(1),
-        options: z.array(z.string().min(1)).max(6).optional().describe('Short suggested answers shown as buttons; the human can still type their own')
+        options: z.array(z.string().min(1)).max(6).optional().describe('Short suggested answers shown as buttons; the human can still type their own'),
+        scope_change: z.boolean().optional().describe('true when asking approval for work BEYOND the brief (new feature, migration/schema change, deleting files, layout change, analysis -> implementation). The answer is recorded as a scope sign-off and shown to the Verifier. Do that work only after approval.')
       }
     },
-    async ({ question, options }) => {
-      h.askHuman(caller, question, options)
+    async ({ question, options, scope_change }) => {
+      h.askHuman(caller, question, options, scope_change === true)
       return text('Shown to the human. Their answer will be typed into this session. End your turn now.')
     }
   )
@@ -263,10 +264,12 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
           .string()
           .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
           .describe('Kebab-case, unique across spaces'),
-        brief: z.string().min(1).describe('Self-contained brief')
+        brief: z.string().min(1).describe('Self-contained brief'),
+        read_only: z.boolean().optional().describe('true: read-only mission (analysis/audit; no code changes, enforced by The ORC; only the human can lift it). Set it only as the human asked. If the brief says "analysis only"/"no code changes" and this is omitted, the mission is NOT started: ask the human, then call again with read_only true (or false if they say it may change code).'),
+        report_path: z.string().optional().describe('Read-only missions: repo-relative folder the report may be written to. Default docs/audit/')
       }
     },
-    async ({ repoPath, name, brief }) => text(await h.startMission(caller, repoPath, name, brief))
+    async ({ repoPath, name, brief, read_only, report_path }) => text(await h.startMission(caller, repoPath, name, brief, { readOnly: read_only, reportPath: report_path }))
   )
   server.registerTool(
     'stop_mission',
