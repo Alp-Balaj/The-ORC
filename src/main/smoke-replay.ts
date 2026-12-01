@@ -278,7 +278,8 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   check('…and clicking it again keeps it selected', (await js<string>(`document.querySelector('[data-testid=header-mission]')?.textContent ?? ''`)).includes(view(m1).name))
   const statusOf = (agent: string): Promise<string> =>
     js<string>(`document.querySelector('[data-testid=tree-node][data-agent=${JSON.stringify(agent)}]')?.dataset.status ?? ''`)
-  const want: Record<string, string> = { coordinator: 'idle', navbar: 'working', 'post-api': 'needs-you' }
+  // The coordinator is still waiting on the question it asked in the question-modal steps above.
+  const want: Record<string, string> = { coordinator: 'needs-you', navbar: 'working', 'post-api': 'needs-you' }
   for (const [a, s] of Object.entries(want)) check(`tree node ${a} is ${s}`, (await statusOf(a)) === s, await statusOf(a))
   await shot('header-waiting')
   // Narrow window: the header and the page must not scroll sideways.

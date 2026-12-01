@@ -22,9 +22,11 @@ export interface HookEvent {
 export interface ControlHandlers {
   agentForToken(token: string): string | null
   /** Coordinator only: starts a worker session (own worktree and branch) with `task` as its first prompt. */
-  spawnAgent(caller: string, name: string, task: string): Promise<string>
+  spawnAgent(caller: string, name: string, task: string, images?: string[]): Promise<string>
   /** Workers and merge agents: returns the reply for the caller (a coordinator is pointed to SendMessage). */
   reportDone(caller: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): string
+  /** report_done `screenshots`: copies a worker's after-screenshots where the Verifier reads them. */
+  saveScreenshots?(caller: string, paths: string[]): Promise<string>
   askHuman(caller: string, question: string, options?: string[], scopeChange?: boolean): void
   /** Coordinator only: ends a finished worker's session. Returns the reply for the caller. */
   stopAgent(caller: string, name: string, reason: string | null): string
@@ -117,10 +119,15 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
           .string()
           .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
           .describe('Kebab-case, unique in mission'),
-        task: z.string().min(1).describe('Self-contained task incl. the files it owns and a "Done means:" list')
+        task: z.string().min(1).describe('Self-contained task incl. the files it owns and a "Done means:" list'),
+        images: z
+          .array(z.string())
+          .max(10)
+          .optional()
+          .describe('Screenshots the human pasted that this worker needs: "#1" for [Image #1] (or the path in "[Image: source: <path>]"). The ORC copies them where the worker and the Verifier can Read them.')
       }
     },
-    async ({ name, task }) => text(await h.spawnAgent(caller, name, task))
+    async ({ name, task, images }) => text(await h.spawnAgent(caller, name, task, images))
   )
   server.registerTool(
     'report_done',
@@ -130,11 +137,18 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
         summary: z.string().min(1).describe('What changed, few lines'),
         done: z.string().optional().describe('What is finished (defaults to summary)'),
         left: z.string().optional().describe('What is not done or was skipped'),
-        needs_from_human: z.string().optional().describe('What you need from the human: a review, a decision, a check. Omit if nothing')
+        needs_from_human: z.string().optional().describe('What you need from the human: a review, a decision, a check. Omit if nothing'),
+        screenshots: z
+          .array(z.string())
+          .max(10)
+          .optional()
+          .describe('Paths of screenshots you took of the changed screen (your visual check). The Verifier looks at them.')
       }
     },
-    async ({ summary, done, left, needs_from_human }) => {
-      return text(h.reportDone(caller, summary, { done, left, needsFromHuman: needs_from_human }))
+    async ({ summary, done, left, needs_from_human, screenshots }) => {
+      // Copied before the report, so the Verifier (run later, on integrate) finds them.
+      const saved = screenshots?.length && h.saveScreenshots ? await h.saveScreenshots(caller, screenshots) : ''
+      return text(h.reportDone(caller, summary, { done, left, needsFromHuman: needs_from_human }) + saved)
     }
   )
   server.registerTool(

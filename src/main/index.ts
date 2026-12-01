@@ -2,8 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification } from '
 import { basename, join } from 'node:path'
 import { guardWindow, openExternal } from './open-external.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { HooksLog } from './hooks-log.ts'
 import type { AutopilotPatch, MainToolSettings, MissionView, PermissionMode, RulesView, StartMissionRequest } from '../shared/types.ts'
 import { isMainSessionTerminal, mainSessionTerminalId } from '../shared/types.ts'
 import type { SpacePatch } from '../preload/index.ts'
@@ -267,12 +268,13 @@ function missionsText(repoPath: string): string {
   out.push(`Repo: ${repoPath}`)
   return out.join('\n')
 }
-let hooksLogFailed = false
+let hooksLog: HooksLog | null = null
 const control = new ControlServer({
   agentForToken: (t) => missions.agentForToken(t) ?? mainAgentForToken(t),
   roleOf: (c) => (mainByTerminal(c) ? 'main' : (missions.callerInfo(c)?.role ?? null)),
-  spawnAgent: (c, n, t) => missions.spawnAgent(c, n, t),
+  spawnAgent: (c, n, t, i) => missions.spawnAgent(c, n, t, i),
   reportDone: (c, s, x) => missions.reportDone(c, s, x),
+  saveScreenshots: (c, p) => missions.saveScreenshots(c, p),
   askHuman: (c, q, o, scope) => missions.askHuman(c, q, o, scope),
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
@@ -394,17 +396,9 @@ const control = new ControlServer({
     }
   },
   hookEvent: (c, e) => {
-    // Raw payloads, so status bugs can be diagnosed from a file.
-    const hooksLog = join(app.getPath('userData'), 'hooks.jsonl')
-    try {
-      appendFileSync(hooksLog, JSON.stringify({ at: Date.now(), agent: c, ...e }) + '\n')
-    } catch (err) {
-      // Log once: a persistent failure (disk full) must not spam on every hook event.
-      if (!hooksLogFailed) {
-        hooksLogFailed = true
-        console.error('could not append to', hooksLog, err)
-      }
-    }
+    // Raw payloads, so status bugs can be diagnosed from a file (rotated past 50 MB).
+    hooksLog ??= new HooksLog(join(app.getPath('userData'), 'hooks.jsonl'))
+    hooksLog.append({ at: Date.now(), agent: c, ...e })
     return mainByTerminal(c)?.hookEvent(e) ?? (isMainSessionTerminal(c) ? null : missions.hookEvent(c, e))
   }
 })

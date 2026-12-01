@@ -106,14 +106,19 @@ export interface LaunchSpec {
   role?: 'main'
   /** `--effort` level; default by role (see defaultEffort). */
   effort?: 'low' | 'medium' | 'high'
+  /** Mission role, for the default effort. */
+  agentRole?: 'coordinator' | 'worker' | 'merger'
 }
 
 /** Percent of the context window at which Claude Code auto-compacts (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). */
 const AutoCompactPct = '75'
 
-/** Role is read from the session name: `<mission>/coordinator` plans and so gets medium; merge agents
- *  and the main session mostly delegate or relay, so low. */
-export function defaultEffort(sessionName: string): 'low' | 'medium' {
+/** Effort by role. Coordinators plan and workers write the code, so both get medium: at low,
+ *  workers finished in under a minute and shipped unchecked work. Merge agents and the main
+ *  session mostly relay or make small edits, so low. Without a role, the session name decides
+ *  (`<mission>/coordinator` is medium). */
+export function defaultEffort(sessionName: string, role?: 'coordinator' | 'worker' | 'merger' | 'main'): 'low' | 'medium' {
+  if (role) return role === 'coordinator' || role === 'worker' ? 'medium' : 'low'
   return sessionName.endsWith('/coordinator') ? 'medium' : 'low'
 }
 
@@ -219,7 +224,7 @@ export function claudeArgs(spec: LaunchSpec): string[] {
     ...(spec.resume ? ['--resume', spec.sessionId] : ['--session-id', spec.sessionId]),
     '--permission-mode', spec.permissionMode,
     ...(spec.model ? ['--model', spec.model] : []),
-    '--effort', spec.effort ?? defaultEffort(spec.sessionName),
+    '--effort', spec.effort ?? defaultEffort(spec.sessionName, spec.agentRole ?? spec.role),
     // Skills/slash commands matter to the coordinator (grill-me) and the owner's main session
     // (/remote-control); merge agents skip their listing.
     ...(spec.role === 'main' || spec.sessionName.endsWith('/coordinator') ? [] : ['--disable-slash-commands']),
@@ -231,9 +236,14 @@ export function claudeArgs(spec: LaunchSpec): string[] {
 
 /** Speed rules every worker follows (also quoted in the coordinator's brief advice). */
 export const SpeedRules =
-  'Make the smallest change that does the job. Do not write or run tests, e2e tests or full builds ' +
-  'unless the task explicitly asks. At most, check that what you touched compiles. Never run git ' +
-  'commands that write. Finish as soon as it works.'
+  'Make the smallest change that does the job well: read the code around it first and fit what is there. ' +
+  'Do not write or run tests, e2e tests or full builds unless the task explicitly asks or the visual check ' +
+  'below needs a build. Check that what ' +
+  'you touched compiles. If the change is visible (UI, styling, layout), look at it once before reporting: ' +
+  'take one screenshot of the changed screen with what the repo already has (its dev server and a headless ' +
+  'browser, or its own screenshot tooling), Read it, compare it with any screenshots from the human, fix ' +
+  'what looks wrong, and pass the screenshot paths to report_done `screenshots`. One look, not a test suite. ' +
+  'Never run git commands that write. Finish once it works.'
 
 /** The main session's session name for a repo (see MainSessionView / main-session.ts). */
 export function mainSessionName(repo: string): string {
@@ -294,7 +304,13 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'Give each worker a clear, self-contained task naming the files or directories it owns: parallel workers must never',
     'edit the same files. A small request needs one worker. Every worker brief ends with a short "Done means:" list',
     '(2-5 checkable criteria) the worker verifies before report_done, and says: "Make the smallest change that does the',
-    'job. Do not write or run tests, e2e tests or full builds unless the task explicitly asks."',
+    'job well. Do not write or run tests, e2e tests or full builds unless the task explicitly asks."',
+    'For a visible change (UI, styling, layout), one Done means item is "Checked visually: one screenshot of the changed',
+    'screen, passed to report_done screenshots".',
+    'Workers cannot see what the human pasted. When the human attached screenshots ([Image #1], [Image #2] ...), pass',
+    'them in spawn_agent `images` ("#1", "#2") to every worker whose task they concern, and say in the brief what to look',
+    'at in them; the Verifier sees them too.',
+    'Brief only what the human asked for: if they are still choosing a direction, do not have a worker build one.',
     'Do not ask workers to write or run tests unless the human asked for them.',
     `Your session name is "${sessionName}". Workers report to you with SendMessage; message them the same way. The main session of this repo is "${mainSessionName(repo)}"; report to it with SendMessage.`,
     'Wait for the workers\' reports instead of polling. The ORC commits each worker\'s worktree when it reports done and merges',

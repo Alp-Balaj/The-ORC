@@ -20,8 +20,10 @@ or code written for an analysis/read-only brief, that neither the brief nor a li
 (a sign-off answer that declines the change is not a sign-off). A read-only mission may only add its report
 under the report folder named below; any other changed file is a FAIL.
 
-You may read files in the current directory (the merged result) with Read, Grep and Glob. You
-cannot run commands or change anything.
+You may read files in the current directory (the merged result) with Read, Grep and Glob, and
+Read the screenshots listed below (Read shows an image): the human's show what they asked about,
+the workers' show the result after the change. Look at them when they are listed; judge visual
+work by them, not by the code alone. You cannot run commands or change anything.
 
 Reply in this shape, plain text, under 300 words:
 VERDICT: PASS | CONCERNS | FAIL
@@ -54,6 +56,12 @@ export interface VerifierInput {
   readOnly?: { reportPath: string } | null
   diffStat: string
   patch: string
+  /** Screenshots the human attached (passed to workers through spawn_agent). */
+  images?: string[]
+  /** Screenshots workers took of the result (report_done `screenshots`). */
+  afterImages?: string[]
+  /** Folder holding both, given to the Verifier with --add-dir so Read may open them. */
+  imageDir?: string
 }
 
 export interface VerifierResult {
@@ -70,6 +78,8 @@ export function buildPrompt(i: VerifierInput): string {
     `## Human sign-offs for work beyond the brief (scope_change questions and the human's answers)\n${i.approvals?.map((a) => `- (${a.at}) ${a.agent} asked: ${a.question}\n  human answered: ${a.answer}`).join('\n') || '(none)'}`,
     `## Mission mode\n${i.readOnly ? `READ-ONLY: only files under ${i.readOnly.reportPath} may change` : 'normal (implementation allowed within the brief)'}`,
     `## Worker reports\n${i.reports?.map((r) => `- ${r.worker}: ${r.summary}`).join('\n') || '(none)'}`,
+    `## Screenshots the human attached (Read them)\n${i.images?.map((p) => `- ${p}`).join('\n') || '(none)'}`,
+    `## Screenshots the workers took of the result (Read them)\n${i.afterImages?.map((p) => `- ${p}`).join('\n') || '(none: nobody checked the change visually)'}`,
     `## Files changed\n${i.diffStat}`,
     `## Combined diff\n${i.patch.length > PatchCap ? `${i.patch.slice(0, PatchCap)}\n… (truncated; read files for the rest)` : i.patch}`
   ].join('\n\n')
@@ -100,6 +110,7 @@ export function runVerifier(i: VerifierInput, timeoutMs = 300_000): Promise<Veri
     // No skill/command listing in the system prompt; medium effort is enough to review a diff.
     '--disable-slash-commands',
     '--effort', 'medium',
+    ...((i.images?.length || i.afterImages?.length) && i.imageDir ? ['--add-dir', i.imageDir] : []),
     ...(i.model ? ['--model', i.model] : [])
   ]
   return new Promise((resolve) => {

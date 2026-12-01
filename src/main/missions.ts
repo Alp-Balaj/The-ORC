@@ -1,6 +1,7 @@
 import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type ScopeApproval, type SplitView, type StartMissionRequest, type VerifierBlockView, type VerifierOverrideRecord, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
@@ -12,6 +13,7 @@ import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
 import { DefaultReportPath, normalizeReportPath, parseProblems, taskImpliesWriting, validOverride, verdictOf, type VerifierOverride } from '../shared/read-only.ts'
 import { ReadOnlyDenyRules, checkReadOnlyTool, denyReply } from './read-only.ts'
+import { copyMissionImages, imagesNote, listMissionImages, missionImagesDir } from './mission-images.ts'
 import { appendRecord, correctionsBody, pastRecords, recordOutcome, recordPath, usageBody } from './records.ts'
 
 /** Silence (no hook at all) after which a background-subagent counter is considered stale and reset. */
@@ -364,6 +366,8 @@ export class Missions implements ControlHandlers {
     const ref = missionGit.missionRef(repo, name)
     // The coordinator's cwd: its own worktree on the mission branch, created before it launches.
     await this.git.ensureMissionWorktree(repo, ref, baseBranch)
+    // A new mission may reuse an old one's name: its screenshots must not reach this one's workers or Verifier.
+    rmSync(missionImagesDir(repo, name), { recursive: true, force: true })
     const mission: Mission = {
       id: randomUUID(),
       name,
@@ -488,7 +492,7 @@ export class Missions implements ControlHandlers {
     return this.byToken.get(token)?.terminalId ?? null
   }
 
-  async spawnAgent(callerTerminal: string, rawName: string, task: string): Promise<string> {
+  async spawnAgent(callerTerminal: string, rawName: string, task: string, images: string[] = []): Promise<string> {
     const caller = this.byTerminal.get(callerTerminal)
     if (!caller) throw new Error('unknown caller')
     if (caller.role !== 'coordinator') return 'Only the coordinator starts workers.'
@@ -527,22 +531,37 @@ export class Missions implements ControlHandlers {
       return `The ORC could not create a worktree for "${name}": ${oneLine(String((err as Error).message ?? err), 300)}. Pick another name or tell the human.`
     }
     const sessionName = `${mission.name}/${name}`
+    // Screenshots the human attached: copied out of the coordinator's temp folder for the worker.
+    const shots = images.length ? await copyMissionImages(missionImagesDir(mission.repoPath, mission.name), images, caller.tally?.path).catch((err) => ({ copied: [] as string[], skipped: [`all (${String((err as Error).message ?? err)})`] })) : { copied: [], skipped: [] }
+    const fullTask = task + imagesNote(shots.copied)
     this.launch(mission, {
       name,
       sessionName,
       role: 'worker',
       parent: caller.name,
-      task,
+      task: fullTask,
       cwd: wt.path,
       branch: wt.branch,
       systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName, this.roOf(mission)),
-      firstPrompt: this.withPreamble(mission.repoPath, task)
+      firstPrompt: this.withPreamble(mission.repoPath, fullTask)
     })
     this.feed(mission, { kind: 'spawn', from: caller.name, to: name, text: oneLine(task) })
     return (
       `Started worker "${sessionName}" on branch ${wt.branch}. ` +
+      (shots.copied.length ? `It got ${shots.copied.length} screenshot(s). ` : '') +
+      (shots.skipped.length ? `Screenshots not passed: ${shots.skipped.join('; ')}. ` : '') +
       `It will report to you with SendMessage; message it by that name.`
     )
+  }
+
+  /** report_done `screenshots`: a worker's visual check, copied into the mission's after/ folder
+   *  for the Verifier. Returns a note appended to report_done's reply (empty when all went in). */
+  async saveScreenshots(callerTerminal: string, paths: string[]): Promise<string> {
+    const a = this.byTerminal.get(callerTerminal)
+    if (!a || a.role !== 'worker') return ''
+    const mission = this.missions.get(a.missionId)!
+    const r = await copyMissionImages(join(missionImagesDir(mission.repoPath, mission.name), 'after'), paths, a.tally?.path).catch((err) => ({ copied: [] as string[], skipped: [`all (${String((err as Error).message ?? err)})`] }))
+    return r.skipped.length ? ` Screenshots not saved: ${r.skipped.join('; ')}.` : ''
   }
 
   /** Workers and merge agents. The coordinator reports with SendMessage instead. */
@@ -769,7 +788,10 @@ export class Missions implements ControlHandlers {
         approvals: mission.approvals.map((x) => ({ agent: x.agent, question: x.question, answer: x.answer, at: new Date(x.at).toISOString() })),
         readOnly: mission.readOnly ? { reportPath: mission.reportPath } : null,
         diffStat: diff.files.map((f) => `${f.path} +${f.added} -${f.removed}`).join('\n'),
-        patch: diff.patch
+        patch: diff.patch,
+        images: listMissionImages(missionImagesDir(mission.repoPath, mission.name)),
+        afterImages: listMissionImages(join(missionImagesDir(mission.repoPath, mission.name), 'after')),
+        imageDir: missionImagesDir(mission.repoPath, mission.name)
       })
     } catch (err) {
       // A Verifier that cannot run never blocks the coordinator: the failure is recorded for this commit.
@@ -789,13 +811,19 @@ export class Missions implements ControlHandlers {
   /** The Verifier finished on `commit`. A queued mission that passed integrates by itself (unless
    *  checkpointed); anything else tells the coordinator to call integrate_mission again. */
   private async afterVerdict(mission: Mission, commit: string, verdict: string, report: string): Promise<void> {
-    const passed = verdict === 'PASS' || verdict === 'CONCERNS'
-    if (mission.queueItemId && this.autoIntegrateFor(mission.repoPath) && mission.gating !== 'checkpointed' && passed && mission.integrationCommit === commit) {
+    // Only a clean PASS integrates by itself: CONCERNS used to, and shipped work the Verifier had
+    // flagged (unverified UI, unseen screenshots) that then needed a follow-up mission.
+    if (mission.queueItemId && this.autoIntegrateFor(mission.repoPath) && mission.gating !== 'checkpointed' && verdict === 'PASS' && mission.integrationCommit === commit) {
       const r = await this.mergeMission(mission, { detach: true })
       if (!r.pending) this.deliverToCoordinator(mission, `[The ORC] The Verifier's verdict on ${commit.slice(0, 8)} is ${verdict}, so the mission was integrated automatically: ${r.message}`)
       return
     }
-    const next = passed ? 'Call integrate_mission again.' : 'Fix the real problems first (the Verifier does not run again), then call integrate_mission again.'
+    const next =
+      verdict === 'PASS'
+        ? 'Call integrate_mission again.'
+        : verdict === 'CONCERNS'
+          ? 'Not integrated yet. Fix what is real through your workers (the Verifier does not run again), tell the human in one line which concerns you dismissed and why, then call integrate_mission again.'
+          : 'Fix the real problems first (the Verifier does not run again), then call integrate_mission again.'
     this.deliverToCoordinator(mission, `[The ORC] The Verifier finished on ${commit.slice(0, 8)} with verdict ${verdict}:\n${report.slice(0, 2000)}\n${next}`)
   }
 
@@ -2058,6 +2086,7 @@ export class Missions implements ControlHandlers {
         controlPort: this.controlPort,
         permissionMode: mission.permissionMode,
         model: agent.role === 'coordinator' ? mission.models.coordinator : mission.models.worker,
+        agentRole: agent.role,
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
         denyTools: mission.readOnly ? ReadOnlyDenyRules : undefined,
@@ -2065,7 +2094,11 @@ export class Missions implements ControlHandlers {
         systemPrompt: withGlobalRules(o.systemPrompt, claudeAccounts.configDirForMission(mission.id)),
         firstPrompt: o.firstPrompt,
         // The coordinator reads earlier missions' records, which live outside the repo.
-        readDirs: agent.role === 'coordinator' ? [this.recordsDirFor(mission.repoPath)].filter((d): d is string => !!d) : []
+        // Every session may Read the mission's screenshots (outside its worktree).
+        readDirs: [
+          ...(agent.role === 'coordinator' ? [this.recordsDirFor(mission.repoPath)].filter((d): d is string => !!d) : []),
+          missionImagesDir(mission.repoPath, mission.name)
+        ]
       })
     )
     this.terminals.start({ id: agent.terminalId, command, args, cwd: agent.cwd, env: sessionEnv(process.env, claudeAccounts.configDirForMission(mission.id)) })

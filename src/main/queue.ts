@@ -34,7 +34,9 @@ export interface QueueDeps {
 }
 
 const verdictOf = (report: string): string | null => /VERDICT:\s*(\w+)/.exec(report)?.[1]?.toUpperCase() ?? null
-/** Only FAIL (or no readable verdict) pauses the queue; CONCERNS is noted on the item and it moves on. */
+/** Only FAIL (or no readable verdict) pauses the queue. CONCERNS is noted on the item but does not
+ *  integrate by itself: the item stays running until its coordinator fixes what is real and calls
+ *  integrate_mission again (Missions.afterVerdict). */
 const verdictPasses = (verdict: string | null): boolean => verdict === 'PASS' || verdict === 'CONCERNS'
 
 function firstProblem(report: string): string {
