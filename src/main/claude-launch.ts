@@ -240,7 +240,21 @@ export function mainSessionName(repo: string): string {
   return `orc-main-${mainSessionKey(repo).slice(0, 8)}`
 }
 
-export function coordinatorPrompt(mission: string, sessionName: string, repo: string, gating: Gating = 'none', pastRecords: string[] = []): string {
+/** Rules every session of a read-only mission is told (the app enforces them with deny rules and a hook). */
+export function readOnlyRules(reportPath: string): string[] {
+  return [
+    `THIS MISSION IS READ-ONLY (the human set it; The ORC enforces it): nobody may change code. Only files under "${reportPath}" may be written (the report goes there);`,
+    'Edit/Write/NotebookEdit anywhere else, file-writing shell commands (rm, mv, cp, sed -i, redirects, tee) and dotnet ef migrations/database are refused.',
+    'No tool can lift this: only the human can switch the mission to implementation. If the work needs code changes, say so in your report or ask the human with ask_human; never try to work around the block.'
+  ]
+}
+
+/** Scope sign-off rule (all missions). */
+export const ScopeRule =
+  'SCOPE: do exactly what the brief asks. Before ANY work beyond the brief (new features, migrations or schema changes, deleting files, layout changes, ' +
+  'turning an analysis into an implementation), call `mcp__orc__ask_human` with `scope_change: true`, state exactly what is beyond the brief and why, end your turn, and do not start that work (or spawn workers for it) until the human approves. The Verifier flags unsanctioned scope expansion.'
+
+export function coordinatorPrompt(mission: string, sessionName: string, repo: string, gating: Gating = 'none', pastRecords: string[] = [], readOnly: { reportPath: string } | null = null): string {
   // All records share one folder: print it once, then bare file names (Read dir + name).
   const cut = pastRecords.length ? Math.max(pastRecords[0].lastIndexOf('/'), pastRecords[0].lastIndexOf('\\')) : -1
   const sameDir = cut >= 0 && pastRecords.every((p) => p.slice(0, cut) === pastRecords[0].slice(0, cut))
@@ -275,6 +289,8 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'tool) to do mission work: they are hidden from the human and spend tokens out of sight. That tool is blocked in',
     'your session; spawn_agent is how work gets done. Do not write the code yourself.',
     ...gate,
+    ...(readOnly ? [...readOnlyRules(readOnly.reportPath), 'Workers get the same restrictions: only spawn workers for reading, analysing and writing the report; spawn_agent refuses tasks that ask to implement or modify code.'] : []),
+    ScopeRule + (readOnly ? ' In a read-only mission the only way to implementation is the human switching the mission in The ORC.' : ''),
     'Give each worker a clear, self-contained task naming the files or directories it owns: parallel workers must never',
     'edit the same files. A small request needs one worker. Every worker brief ends with a short "Done means:" list',
     '(2-5 checkable criteria) the worker verifies before report_done, and says: "Make the smallest change that does the',
@@ -319,7 +335,7 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
 
 /** A worker: a real Claude Code session the human can click into. It does its task itself, in its own
  *  worktree; there is nothing below it. */
-export function workerPrompt(mission: string, sessionName: string, coordinator: string): string {
+export function workerPrompt(mission: string, sessionName: string, coordinator: string, readOnly: { reportPath: string } | null = null): string {
   return [
     `You are the worker "${sessionName}" in The ORC mission "${mission}".`,
     `Your coordinator is the Claude Code session named "${coordinator}".`,
@@ -328,6 +344,8 @@ export function workerPrompt(mission: string, sessionName: string, coordinator: 
     'Do not use Claude Code subagents (the Agent / Task tool): they are hidden from the human. That tool is blocked in your',
     'session, and so is spawn_agent: you have no workers of your own. Work only inside your current directory.',
     SpeedRules,
+    ...(readOnly ? readOnlyRules(readOnly.reportPath) : []),
+    'Stay inside your task: if you think work beyond it is needed (a feature, migration, deletion, layout change), do not do it; call `mcp__orc__ask_human` with `scope_change: true` or tell your coordinator.',
     'Before reading past mission records or history docs, call `mcp__orc__search_history` first; read',
     'a full file only when its snippets are not enough.',
     'Never commit, merge, push or manage branches: The ORC commits for you.',
@@ -348,8 +366,9 @@ export function workerPrompt(mission: string, sessionName: string, coordinator: 
 /** The merge agent for a worker's conflicted merge into the mission branch: a short-lived session
  *  whose cwd is a temporary merge worktree with a merge in progress. It edits the conflicted
  *  files; The ORC stages and commits. */
-export function mergerPrompt(mission: string, sessionName: string, coordinator: string, worker: string, files: string[]): string {
+export function mergerPrompt(mission: string, sessionName: string, coordinator: string, worker: string, files: string[], readOnly: { reportPath: string } | null = null): string {
   return [
+    ...(readOnly ? readOnlyRules(readOnly.reportPath) : []),
     `You are the merge agent "${sessionName}" in The ORC mission "${mission}".`,
     `Your coordinator is the Claude Code session named "${coordinator}".`,
     `The branch of worker "${worker}" is being merged into the mission branch, and your current`,
@@ -382,6 +401,7 @@ export function mainSessionPrompt(repoName: string, repoPath: string): string {
     'To pass a message to a mission\'s coordinator, use SendMessage to its session name (shown by list_missions).',
     'Only when the human asks for a new mission, start it with `mcp__orc__start_mission` (a kebab-case name',
     `and a brief; the repo path is ${repoPath}). Never start one on your own initiative.`,
+    'If the brief says analysis only / no code changes / read-only / audit only, start_mission does NOT start it until you ask the human whether it should be READ-ONLY (The ORC then blocks all code writes; only the human can lift it); then call it again with read_only:true (report_path optional) or read_only:false.',
     'Only when the human asks, call `mcp__orc__merge_to_main` (merges the repo\'s ORC branch into main) or',
     '`mcp__orc__push` (pushes main, or a branch the human names). The app shows the human a confirmation first;',
     'the result may be "cancelled by human", which you report without retrying.',
@@ -402,8 +422,9 @@ export function mainSessionPrompt(repoName: string, repoPath: string): string {
 
 /** The merge agent for the ORC branch: the merge is the mission's branch
  *  into the repo's ORC branch, and a failure just refuses the integration. */
-export function orcMergerPrompt(mission: string, sessionName: string, coordinator: string, integration: string, orcBranch: string, files: string[]): string {
+export function orcMergerPrompt(mission: string, sessionName: string, coordinator: string, integration: string, orcBranch: string, files: string[], readOnly: { reportPath: string } | null = null): string {
   return [
+    ...(readOnly ? readOnlyRules(readOnly.reportPath) : []),
     `You are the merge agent "${sessionName}" in The ORC mission "${mission}".`,
     `Your coordinator is the Claude Code session named "${coordinator}".`,
     `The mission's branch ${integration} is being merged into the repo's ORC branch ${orcBranch}, which`,

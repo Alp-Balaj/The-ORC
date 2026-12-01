@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { MainConfirmRequest, MainToolSettings, MissionView } from '../shared/types.ts'
+import type { VerifierOverride } from '../shared/read-only.ts'
 import { renameOver } from './rename-over.ts'
 
 /** Confirmations the main session's tools (merge_to_main, push) wait on. The oldest pending request
  *  is what the renderer shows; answer(id, ok) resolves the tool call that asked. */
 export class MainConfirms {
-  private queue: { req: MainConfirmRequest; resolve: (ok: boolean) => void }[] = []
+  private queue: { req: MainConfirmRequest; resolve: (r: { ok: boolean; override?: VerifierOverride }) => void }[] = []
   private readonly emit: (r: MainConfirmRequest | null) => void
 
   constructor(emit: (r: MainConfirmRequest | null) => void) {
@@ -14,17 +15,22 @@ export class MainConfirms {
   }
 
   requestConfirm(req: Omit<MainConfirmRequest, 'id'>): Promise<boolean> {
+    return this.requestOverridable(req).then((r) => r.ok)
+  }
+
+  /** Like requestConfirm, plus the human's FAIL-verdict override (reason) when the request carried a blocking verifier block. */
+  requestOverridable(req: Omit<MainConfirmRequest, 'id'>): Promise<{ ok: boolean; override?: VerifierOverride }> {
     return new Promise((resolve) => {
       this.queue.push({ req: { ...req, id: randomUUID() }, resolve })
       this.publish()
     })
   }
 
-  answer(id: string, ok: boolean): void {
+  answer(id: string, ok: boolean, override?: VerifierOverride): void {
     const i = this.queue.findIndex((p) => p.req.id === id)
     if (i < 0) return
     const [done] = this.queue.splice(i, 1)
-    done.resolve(ok)
+    done.resolve({ ok, override })
     this.publish()
   }
 

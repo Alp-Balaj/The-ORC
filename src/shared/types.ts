@@ -38,6 +38,8 @@ export interface AgentView {
   sessionId: string
   terminalId: string
   question: string | null
+  /** The question was asked with scope_change: true (work beyond the brief needs the human's sign-off). */
+  questionScopeChange?: boolean
   /** Suggested answers the agent offered with ask_human (clickable in the UI). */
   questionOptions?: string[] | null
   doneSummary: string | null
@@ -107,9 +109,41 @@ export interface GateView {
   running?: boolean
 }
 
+/** A human sign-off for work beyond the brief (ask_human with scope_change: true, once answered). */
+export interface ScopeApproval {
+  question: string
+  answer: string
+  at: number
+  agent: string
+}
+
+/** A human override of a FAIL Verifier verdict (recorded in the mission record). */
+export interface VerifierOverrideRecord {
+  reason: string
+  verdict: string
+  problems: string[]
+  at: number
+  /** Where it happened. */
+  via: 'integrate' | 'review' | 'merge_to_main'
+}
+
+/** A mission whose latest Verifier verdict blocks merging (FAIL), or that has CONCERNS to show. */
+export interface VerifierBlockView {
+  mission: string
+  missionId: string
+  verdict: string
+  problems: string[]
+  /** True for FAIL: integrate / merge to main refuse without an override (non-empty reason). */
+  blocking: boolean
+}
+
 export interface VerifierView {
   status: 'running' | 'done' | 'failed'
   report: string
+  /** Parsed from the report by the app (read-only missions: FAIL is forced when files outside reportPath changed). */
+  verdict?: string | null
+  /** Bullets of the report's PROBLEMS: block. */
+  problems?: string[]
   /** sha256 of the pinned prompt template, and of the full prompt sent. */
   templateHash: string
   promptHash: string
@@ -171,6 +205,16 @@ export interface MissionView {
   /** An integration into the ORC branch is running (a merge agent may be resolving a conflict). */
   integrating: boolean
   paused: boolean
+  /** Read-only mission: every session denied code writes; only the human can lift it (setMissionReadOnly). */
+  readOnly: boolean
+  /** Folder (repo-relative, trailing slash) a read-only mission may write its report into. */
+  reportPath: string
+  /** Scope sign-offs the human gave (answers to ask_human scope_change questions). */
+  approvals: ScopeApproval[]
+  /** FAIL verdicts the human overrode. */
+  verifierOverrides: VerifierOverrideRecord[]
+  /** Latest verdict is FAIL and the mission is not in main: integrate / merge to main need an override reason. */
+  verifierBlock: VerifierBlockView | null
 }
 
 export interface IntegratedView {
@@ -346,6 +390,10 @@ export interface StartMissionRequest {
   /** Typed into the coordinator as its first prompt, and kept as the mission's brief. */
   brief?: string
   queueItemId?: string
+  /** Read-only mission (analysis/audit): no code writes except under reportPath. Default false. */
+  readOnly?: boolean
+  /** Where a read-only mission writes its report (repo-relative). Default 'docs/audit/'. */
+  reportPath?: string
 }
 
 /** The failure to put in the banner under the header, most severe first: a crashed agent, a
@@ -443,6 +491,9 @@ export interface MainConfirmRequest {
   title: string
   /** What will be merged/pushed, one line each. */
   detail: string[]
+  /** merge_to_main: per-mission Verifier verdict + PROBLEMS (FAIL and CONCERNS). When any is `blocking`,
+   *  confirming needs a non-empty reason: answerMainConfirm(id, true, { override: true, reason }). */
+  verifierBlocks?: VerifierBlockView[]
 }
 
 /** Per-tool opt-outs of the confirmation (default off: always confirm). */

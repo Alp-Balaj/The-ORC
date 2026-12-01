@@ -1,7 +1,7 @@
 import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type SplitView, type StartMissionRequest, type VerifierView } from '../shared/types.ts'
+import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type ScopeApproval, type SplitView, type StartMissionRequest, type VerifierBlockView, type VerifierOverrideRecord, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
 import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
 import type { ControlHandlers, HookEvent } from './control-server.ts'
@@ -10,6 +10,8 @@ import type { TerminalHost } from './terminals.ts'
 import { TranscriptTally } from './tokens.ts'
 import * as missionGit from './mission-git.ts'
 import { runVerifier, templateHash } from './verifier.ts'
+import { DefaultReportPath, normalizeReportPath, parseProblems, taskImpliesWriting, validOverride, verdictOf, type VerifierOverride } from '../shared/read-only.ts'
+import { ReadOnlyDenyRules, checkReadOnlyTool, denyReply } from './read-only.ts'
 import { appendRecord, correctionsBody, pastRecords, recordOutcome, recordPath, usageBody } from './records.ts'
 
 /** Silence (no hook at all) after which a background-subagent counter is considered stale and reset. */
@@ -46,6 +48,8 @@ interface Agent extends AgentView {
   pendingQuestion: string | null
   /** Set on a merge agent: the worker whose conflicted merge it resolves, or OrcMergeKey. */
   mergerFor?: string
+  /** The pending ask_human question was a scope_change one. */
+  pendingScope?: boolean
 }
 
 export interface SavedState {
@@ -54,7 +58,11 @@ export interface SavedState {
   /** Fields missing from older saves: models/mainBranch/queueItemId (before 2026-11-22 `model` held
    *  the one model), branch/worktree (before the mission worktree: integration/<name> and its
    *  _integration worktree), review (before checkpoints), held (before the mission worktree). */
-  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review' | 'held'> & {
+  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review' | 'held' | 'readOnly' | 'reportPath' | 'approvals' | 'verifierOverrides'> & {
+    readOnly?: boolean
+    reportPath?: string
+    approvals?: ScopeApproval[]
+    verifierOverrides?: VerifierOverrideRecord[]
     readyHold?: Mission['readyHold']
     integrated?: Mission['integrated']
     integrations?: Mission['integrations']
@@ -67,7 +75,7 @@ export interface SavedState {
     worktree?: string
     review?: Mission['review']
     held?: string[]
-    agents: (AgentView & { transcriptPath: string | null; pid: number | null; notes: string[]; pendingQuestion?: string | null })[] })[]
+    agents: (AgentView & { transcriptPath: string | null; pid: number | null; notes: string[]; pendingQuestion?: string | null; pendingScope?: boolean })[] })[]
 }
 
 /** The ORC-branch merge agent in flight for one mission. */
@@ -86,7 +94,7 @@ interface MergerState {
   integrationCommit?: string | null
 }
 
-export interface IntegrateOutcome { ok: boolean; message: string; files?: string[]; pending?: boolean }
+export interface IntegrateOutcome { ok: boolean; message: string; files?: string[]; pending?: boolean; /** Refused because the latest Verifier verdict is FAIL: resend with an override reason. */ verifierBlock?: VerifierBlockView }
 
 interface Mission {
   id: string
@@ -133,6 +141,12 @@ interface Mission {
   held: string[]
   /** Its record note has been started (brief written). */
   recorded?: boolean
+  /** Read-only mission: only the human can lift it. */
+  readOnly: boolean
+  reportPath: string
+  /** Human sign-offs for work beyond the brief. */
+  approvals: ScopeApproval[]
+  verifierOverrides: VerifierOverrideRecord[]
 }
 
 /** A mission saved before the history existed: its one integration is the only entry. */
@@ -148,6 +162,9 @@ function migratedEntry(i: IntegratedView, merged: string[], gate: Mission['gate'
 
 /** Feed entries kept per mission (every change resends the views). */
 const MaxFeed = 200
+
+const ReadOnlyMark = "[The ORC read-only check] The Verifier's own report follows.\n---"
+const ReadOnlyForced = /\n\[The ORC read-only check\] The Verifier's own report follows\.\n---\n?/
 
 const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'mission'
@@ -307,14 +324,19 @@ export class Missions implements ControlHandlers {
         integrationCommit: m.integrationCommit,
         review: m.review,
         gate: m.gate,
-        verifier: m.verifier,
+        verifier: m.verifier ? { ...m.verifier, verdict: verdictOf(m.verifier.report), problems: parseProblems(m.verifier.report) } : null,
         mergedToMain: m.mergedToMain,
         integrated: m.integrated,
         integrations: m.integrations,
         readyHold: m.readyHold,
         integrateError: m.integrateError,
         integrating: this.integrating.has(m.id),
-        paused: m.paused
+        paused: m.paused,
+        readOnly: m.readOnly,
+        reportPath: m.reportPath,
+        approvals: m.approvals,
+        verifierOverrides: m.verifierOverrides,
+        verifierBlock: this.verifierBlockOf(m, false)
       }
     })
   }
@@ -371,8 +393,13 @@ export class Missions implements ControlHandlers {
       integrateError: null,
       brief: req.brief?.trim() || null,
       paused: false,
-      held: []
+      held: [],
+      readOnly: req.readOnly === true,
+      reportPath: normalizeReportPath(req.reportPath ?? DefaultReportPath),
+      approvals: [],
+      verifierOverrides: []
     }
+    if (mission.readOnly) mission.brief = `${mission.brief ?? ''}${mission.brief ? '\n\n' : ''}[The ORC] READ-ONLY MISSION: no code changes; write only under ${mission.reportPath}.`
     this.missions.set(mission.id, mission)
     const sessionName = `${name}/coordinator`
     try {
@@ -384,7 +411,7 @@ export class Missions implements ControlHandlers {
         task: '',
         cwd: ref.path,
         branch: ref.branch,
-        systemPrompt: this.withPreamble(repo, coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission))),
+        systemPrompt: this.withPreamble(repo, coordinatorPrompt(name, sessionName, repo, mission.gating, this.pastRecordsFor(mission), this.roOf(mission))),
         // Already the brief, so its UserPromptSubmit (counted as the human's) doesn't replace it.
         firstPrompt: mission.brief ?? undefined
       })
@@ -479,6 +506,10 @@ export class Missions implements ControlHandlers {
         ? 'Your split is waiting for the human\'s approval in The ORC. Do not spawn yet; end your turn. You will get a message when they decide.'
         : 'This mission uses plan check: call propose_split with your proposed workers first, then end your turn and wait for the human\'s approval.'
     }
+    if (mission.readOnly) {
+      const w = taskImpliesWriting(task)
+      if (w) return `Refused: this mission is READ-ONLY (the human set it), and the task asks to "${w}". Workers may only read, analyse and write the report under ${mission.reportPath}. If implementation is really needed, call ask_human; only the human can switch the mission to implementation.`
+    }
     const name = slug(rawName)
     if (mission.agents.has(name)) {
       return `A worker named "${name}" already exists in this mission. Pick another name.`
@@ -504,7 +535,7 @@ export class Missions implements ControlHandlers {
       task,
       cwd: wt.path,
       branch: wt.branch,
-      systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName),
+      systemPrompt: workerPrompt(mission.name, sessionName, caller.sessionName, this.roOf(mission)),
       firstPrompt: this.withPreamble(mission.repoPath, task)
     })
     this.feed(mission, { kind: 'spawn', from: caller.name, to: name, text: oneLine(task) })
@@ -627,13 +658,17 @@ export class Missions implements ControlHandlers {
   }
 
   /** Checkpointed mode: the human approves the mission diff. Merges the reviewed commit into the ORC branch. */
-  async approveReview(missionId: string): Promise<void> {
+  async approveReview(missionId: string, override?: VerifierOverride): Promise<IntegrateOutcome> {
     const mission = this.missions.get(missionId)
-    if (!mission?.review || mission.review.status !== 'pending') return
+    if (!mission?.review || mission.review.status !== 'pending') return { ok: false, message: 'No review is pending.' }
+    // A FAIL verdict needs the human's written override before the reviewed commit can merge.
+    const blocked = await this.mergeGuard(mission, override, 'review')
+    if (blocked) return blocked
     mission.review = { status: 'approved', commit: mission.review.commit, at: Date.now() }
     this.feed(mission, { kind: 'gate', from: 'you', to: 'coordinator', text: 'approved the mission diff', status: 'ok' })
-    const r = await this.mergeMission(mission, { detach: true })
+    const r = await this.mergeMission(mission, { detach: true, guarded: true })
     if (!r.pending) this.deliverToCoordinator(mission, `[The ORC] The human approved the mission diff. Integration into ${missionGit.OrcBranch} ${r.ok ? 'finished' : 'failed'}: ${r.message}`)
+    return r
   }
 
   /** Checkpointed mode: the human asks for changes instead. The review is cleared; the coordinator makes the changes and integrates again. */
@@ -731,6 +766,8 @@ export class Missions implements ControlHandlers {
         split: mission.split?.status === 'approved' ? mission.split : null,
         reports: [...mission.agents.values()].filter((x) => x.role === 'worker' && x.doneSummary).map((x) => ({ worker: x.name, summary: x.doneSummary! })),
         steering: mission.feed.filter((f) => f.kind === 'steer').map((f) => ({ worker: f.to ?? '?', text: f.text })),
+        approvals: mission.approvals.map((x) => ({ agent: x.agent, question: x.question, answer: x.answer, at: new Date(x.at).toISOString() })),
+        readOnly: mission.readOnly ? { reportPath: mission.reportPath } : null,
         diffStat: diff.files.map((f) => `${f.path} +${f.added} -${f.removed}`).join('\n'),
         patch: diff.patch
       })
@@ -739,11 +776,14 @@ export class Missions implements ControlHandlers {
       r = { ok: false, report: `Verifier error: ${oneLine(String((err as Error)?.message ?? err), 300)}`, promptHash: '' }
     }
     mission.verifier = { status: r.ok ? 'done' : 'failed', report: r.report, templateHash, promptHash: r.promptHash, at: Date.now(), integrationCommit: commit }
-    const verdict = /VERDICT:\s*(\w+)/.exec(r.report)?.[1]?.toUpperCase() ?? (r.ok ? 'DONE' : 'FAILED')
-    this.record(mission, 'Verifier report', `${r.report}\n\nTemplate sha256 \`${templateHash}\`, prompt sha256 \`${r.promptHash}\`.`)
+    // Read-only missions: a changed file outside the report folder is FAIL whatever the model said.
+    await this.applyReadOnlyCheck(mission).catch((err) => this.orcNote(mission, `read-only check error: ${String(err)}`))
+    const finalReport = mission.verifier?.report ?? r.report
+    const verdict = verdictOf(finalReport) ?? (r.ok ? 'DONE' : 'FAILED')
+    this.record(mission, 'Verifier report', `${finalReport}\n\nTemplate sha256 \`${templateHash}\`, prompt sha256 \`${r.promptHash}\`.`)
     this.feed(mission, { kind: 'verifier', from: 'verifier', to: null, text: `verdict: ${verdict}`, status: verdict === 'PASS' ? 'ok' : 'failed' })
     this.emit()
-    await this.afterVerdict(mission, commit, verdict, r.report)
+    await this.afterVerdict(mission, commit, verdict, finalReport)
   }
 
   /** The Verifier finished on `commit`. A queued mission that passed integrates by itself (unless
@@ -759,6 +799,67 @@ export class Missions implements ControlHandlers {
     this.deliverToCoordinator(mission, `[The ORC] The Verifier finished on ${commit.slice(0, 8)} with verdict ${verdict}:\n${report.slice(0, 2000)}\n${next}`)
   }
 
+  /** The mission's verdict as a block: FAIL is `blocking`; CONCERNS (only when !onlyBlocking) is shown with its PROBLEMS. */
+  private verifierBlockOf(m: Mission, onlyBlocking: boolean): VerifierBlockView | null {
+    if (m.mergedToMain || m.verifier?.status !== 'done') return null
+    const verdict = verdictOf(m.verifier.report)
+    if (verdict !== 'FAIL' && !(verdict === 'CONCERNS' && !onlyBlocking)) return null
+    return { mission: m.name, missionId: m.id, verdict, problems: parseProblems(m.verifier.report), blocking: verdict === 'FAIL' }
+  }
+
+  /** Read-only missions: files in the mission's diff outside the report folder force the verdict to FAIL
+   *  (independent of the model's); once they are gone the model's own report is restored. */
+  private async applyReadOnlyCheck(m: Mission): Promise<void> {
+    const v = m.verifier
+    if (v?.status === 'running') return
+    const own = v ? ReadOnlyForced.exec(v.report) : null
+    const orig = own ? v!.report.slice(own.index + own[0].length) : v?.report ?? ''
+    let outside: string[] = []
+    if (m.readOnly && m.integrationCommit && existsSync(m.worktree)) {
+      const d = await this.git.combinedDiff(m.repoPath, this.refOf(m), m.baseBranch, m.integrations[0]?.commit)
+      outside = d.files.map((f) => f.path.replace(/\\/g, '/')).filter((f) => !f.startsWith(m.reportPath))
+    }
+    if (outside.length) {
+      const report = `VERDICT: FAIL\nMATCHES THE BRIEF: no\nPROBLEMS:\n${outside.slice(0, 40).map((f) => `- read-only mission changed a file outside ${m.reportPath}: ${f}`).join('\n')}\nOUTSIDE THE BRIEF: ${outside.length} file${outside.length === 1 ? '' : 's'} changed in a read-only mission\n${ReadOnlyMark}\n${orig}`
+      m.verifier = { status: 'done', report, templateHash: v?.templateHash ?? '', promptHash: v?.promptHash ?? '', at: v?.at ?? Date.now(), integrationCommit: m.integrationCommit }
+      if (!own) this.feed(m, { kind: 'verifier', from: 'orc', to: null, text: `verdict: FAIL (read-only mission changed ${outside.length} file${outside.length === 1 ? '' : 's'} outside ${m.reportPath})`, status: 'failed' })
+    } else if (own && v) {
+      m.verifier = orig.trim() ? { ...v, report: orig } : null
+    }
+    this.emit()
+  }
+
+  private recordOverride(m: Mission, b: VerifierBlockView, reason: string, via: VerifierOverrideRecord['via']): void {
+    const o: VerifierOverrideRecord = { reason: reason.trim(), verdict: b.verdict, problems: b.problems, at: Date.now(), via }
+    m.verifierOverrides.push(o)
+    this.record(m, 'Verifier override', `The human merged despite a ${b.verdict} verdict (via ${via}) at ${new Date(o.at).toISOString()}.\n\nReason: ${o.reason}\n\nProblems the Verifier listed:\n${b.problems.length ? b.problems.map((p) => `- ${p}`).join('\n') : '- (none parsed)'}`)
+    this.feed(m, { kind: 'main', from: 'you', to: null, text: `overrode the Verifier's ${b.verdict}: ${oneLine(o.reason)}`, status: 'failed' })
+  }
+
+  /** Refuses (a result with `verifierBlock`) while the latest verdict is FAIL, unless the human's override has a reason. */
+  private async mergeGuard(m: Mission, override: VerifierOverride | undefined, via: VerifierOverrideRecord['via']): Promise<IntegrateOutcome | null> {
+    await this.applyReadOnlyCheck(m).catch((err) => this.orcNote(m, `read-only check error: ${String(err)}`))
+    const b = this.verifierBlockOf(m, true)
+    if (!b) return null
+    if (!validOverride(override)) {
+      this.feed(m, { kind: 'main', from: 'you', to: null, text: `integration refused: the Verifier's verdict is FAIL (override with a reason in The ORC)`, status: 'failed' })
+      return { ok: false, verifierBlock: b, message: `Refused: the Verifier's verdict on this mission is FAIL${b.problems.length ? ` (${b.problems.slice(0, 5).join('; ')})` : ''}. Only the human can override it in The ORC, with a written reason. Fix the problems (the Verifier does not run again) and call integrate_mission again, or tell the human.` }
+    }
+    this.recordOverride(m, b, override.reason, via)
+    return null
+  }
+
+  /** Missions on the ORC branch with a FAIL (blocking) or CONCERNS verdict: what Merge to main must show the human. */
+  async mergeBlocks(repo: string): Promise<VerifierBlockView[]> {
+    const out: VerifierBlockView[] = []
+    for (const m of this.integratedIn(repo)) {
+      await this.applyReadOnlyCheck(m).catch(() => {})
+      const b = this.verifierBlockOf(m, false)
+      if (b) out.push(b)
+    }
+    return out
+  }
+
   /** How the Verifier runs. Tests swap in a fake. */
   verify = runVerifier
 
@@ -771,7 +872,7 @@ export class Missions implements ControlHandlers {
 
   /** The human pressed Integrate: commits the mission worktree, then merges the mission into the
    *  ORC branch (no review). The mission keeps running; Merge to main later brings it to main. */
-  async integrate(missionId: string, opts: { detach?: boolean } = {}): Promise<IntegrateOutcome> {
+  async integrate(missionId: string, opts: { detach?: boolean; override?: VerifierOverride } = {}): Promise<IntegrateOutcome> {
     const mission = this.missions.get(missionId)
     if (!mission) return { ok: false, message: 'no such mission' }
     if (mission.mergedToMain) return { ok: false, message: 'This mission is already in main.' }
@@ -801,9 +902,13 @@ export class Missions implements ControlHandlers {
   }
 
   /** Merges the mission's committed branch into the ORC branch. The mission keeps running. */
-  private async mergeMission(mission: Mission, opts: { detach?: boolean }): Promise<IntegrateOutcome> {
+  private async mergeMission(mission: Mission, opts: { detach?: boolean; override?: VerifierOverride; via?: VerifierOverrideRecord['via']; guarded?: boolean }): Promise<IntegrateOutcome> {
     if (mission.mergedToMain) return { ok: false, message: 'This mission is already in main.' }
     if (!mission.integrationCommit) return { ok: false, message: 'Nothing to integrate: the mission has no commits.' }
+    if (!opts.guarded) {
+      const blocked = await this.mergeGuard(mission, opts.override, opts.via ?? 'integrate')
+      if (blocked) return blocked
+    }
     if (this.integrating.has(mission.id)) return { ok: false, message: 'This mission is already being integrated (a merge agent may be resolving a conflict).' }
     this.integrating.add(mission.id)
     this.emit()
@@ -941,7 +1046,7 @@ export class Missions implements ControlHandlers {
         task,
         cwd: cm.path,
         branch: null,
-        systemPrompt: orcMergerPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, mission.branch, orcBranch, cm.files),
+        systemPrompt: orcMergerPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, mission.branch, orcBranch, cm.files, this.roOf(mission)),
         firstPrompt: task
       })
       mission.agents.get(name)!.mergerFor = key
@@ -1085,8 +1190,14 @@ export class Missions implements ControlHandlers {
 
   /** The human pressed Merge to main: everything on the repo's ORC branch goes into main. Missions
    *  fully on the ORC branch are then ended and cleared out; the rest keep running. */
-  async mergeToMain(repo: string): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[] }> {
+  async mergeToMain(repo: string, override?: VerifierOverride): Promise<{ ok: boolean; message: string; cleared?: number; files?: string[]; verifierBlocks?: VerifierBlockView[] }> {
     const done = this.integratedIn(repo)
+    // A mission whose latest Verifier verdict is FAIL stays out of main unless the human overrides with a reason.
+    const blocks = (await this.mergeBlocks(repo)).filter((b) => b.blocking)
+    if (blocks.length && !validOverride(override)) {
+      return { ok: false, verifierBlocks: blocks, message: `Refused: the Verifier's verdict is FAIL for ${blocks.map((b) => b.mission).join(', ')}. Only the human can override it in The ORC, with a written reason.` }
+    }
+    for (const b of blocks) { const m = this.missions.get(b.missionId); if (m && validOverride(override)) this.recordOverride(m, b, override.reason, 'merge_to_main') }
     const main = done[0]?.mainBranch ?? (await this.git.currentBranch(repo))
     const r = await this.git.mergeOrcToMain(repo, main)
     if (!r.ok) {
@@ -1209,10 +1320,10 @@ export class Missions implements ControlHandlers {
     this.emit()
   }
 
-  askHuman(callerTerminal: string, question: string, options?: string[]): void {
+  askHuman(callerTerminal: string, question: string, options?: string[], scopeChange?: boolean): void {
     const a = this.byTerminal.get(callerTerminal)
-    this.update(callerTerminal, { status: 'needs-you', activity: 'asked you a question', question, questionOptions: options?.length ? options : null, waitingOn: 'question', pendingQuestion: question })
-    if (a) this.feed(this.missions.get(a.missionId)!, { kind: 'question', from: a.name, to: 'you', text: oneLine(question) })
+    this.update(callerTerminal, { status: 'needs-you', activity: scopeChange ? 'asked you to approve a scope change' : 'asked you a question', question, questionOptions: options?.length ? options : null, waitingOn: 'question', pendingQuestion: question, pendingScope: scopeChange === true })
+    if (a) this.feed(this.missions.get(a.missionId)!, { kind: 'question', from: a.name, to: 'you', text: oneLine(`${scopeChange ? '[scope change] ' : ''}${question}`) })
   }
 
   /** Applies one hook event. Returns the hook's stdout: JSON carrying queued notes as
@@ -1224,6 +1335,14 @@ export class Missions implements ControlHandlers {
     // The session's status line (plan usage): returns the text it shows, nothing else changes.
     if (e.hook_event_name === 'OrcStatusLine') return this.statusLine((e as unknown as { status?: unknown }).status)
     const mission = this.missions.get(agent.missionId)!
+    // Read-only missions: Edit/Write/NotebookEdit and shell writes are allowed only inside the report folder.
+    if (e.hook_event_name === 'PreToolUse' && mission.readOnly) {
+      const why = checkReadOnlyTool(e.tool_name, e.tool_input, agent.cwd, mission.reportPath)
+      if (why) {
+        this.feed(mission, { kind: 'orc', from: 'orc', to: agent.name, text: `blocked (read-only mission): ${describeTool(e.tool_name, e.tool_input)}`, status: 'failed' })
+        return denyReply(why)
+      }
+    }
     agent.lastActivityAt = Date.now()
     if (!agent.tally && typeof e.transcript_path === 'string') agent.tally = new TranscriptTally(e.transcript_path)
     const done = agent.status === 'done'
@@ -1253,6 +1372,12 @@ export class Missions implements ControlHandlers {
         if (human) agent.lastHumanAt = Date.now()
         if (human && agent.pendingQuestion) {
           this.record(mission, `Question from ${agent.name}`, `Q: ${agent.pendingQuestion}\n\nA: ${(e.prompt ?? '').trim()}`)
+          if (agent.pendingScope) {
+            const ap: ScopeApproval = { question: agent.pendingQuestion, answer: (e.prompt ?? '').trim(), at: Date.now(), agent: agent.name }
+            mission.approvals.push(ap)
+            this.record(mission, 'Approvals / scope sign-offs', `Asked by ${agent.name}: ${ap.question}\n\nHuman's answer (${new Date(ap.at).toISOString()}): ${ap.answer}`)
+            agent.pendingScope = false
+          }
           agent.pendingQuestion = null
         }
         const taskDone = (e.prompt ?? '').trim().startsWith('<task-notification')
@@ -1608,7 +1733,7 @@ export class Missions implements ControlHandlers {
         task,
         cwd: cm.path,
         branch: null,
-        systemPrompt: mergerPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, a.name, cm.files),
+        systemPrompt: mergerPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, a.name, cm.files, this.roOf(mission)),
         firstPrompt: task
       })
       mission.agents.get(name)!.mergerFor = a.name
@@ -1727,6 +1852,28 @@ export class Missions implements ControlHandlers {
     return n
   }
 
+  /** HUMAN ONLY (IPC, never an MCP tool): switch a mission between read-only and implementation. Needs an
+   *  explicit `confirmation.confirmed === true`. The hook layer (Edit/Write/NotebookEdit, shell redirects) follows
+   *  at once; the static deny rules (rm, mv, cp, sed -i, dotnet ef...) are fixed per session at launch, so they stay
+   *  on sessions already running until those are restarted (Stop + Restart, or an app restart). New workers and
+   *  every relaunch use the new settings. */
+  setReadOnly(missionId: string, readOnly: boolean, confirmation: { confirmed: boolean; reason?: string }): { ok: boolean; message: string } {
+    const m = this.missions.get(missionId)
+    if (!m) return { ok: false, message: 'no such mission' }
+    if (confirmation?.confirmed !== true) return { ok: false, message: 'Refused: switching a mission\'s read-only mode needs the human\'s explicit confirmation.' }
+    if (m.readOnly === readOnly) return { ok: true, message: `Already ${readOnly ? 'read-only' : 'in implementation mode'}.` }
+    m.readOnly = readOnly
+    const why = confirmation.reason?.trim()
+    this.record(m, readOnly ? 'Switched to read-only' : 'Switched to implementation (read-only lifted)', `By the human at ${new Date().toISOString()}.${why ? `\n\nReason: ${why}` : ''}`)
+    this.feed(m, { kind: 'orc', from: 'you', to: 'coordinator', text: readOnly ? 'switched the mission to READ-ONLY' : `lifted read-only: the mission may now change code${why ? ` (${oneLine(why)})` : ''}`, status: readOnly ? 'ok' : 'failed' })
+    void this.applyReadOnlyCheck(m).catch((err) => this.orcNote(m, `read-only check error: ${String(err)}`))
+    this.deliverToCoordinator(m, readOnly
+      ? `[The ORC] The human switched this mission to READ-ONLY: no code changes; write only under ${m.reportPath}.`
+      : `[The ORC] The human lifted READ-ONLY: the mission may now implement changes. ${why ? `Their note: ${why}. ` : ''}New workers start with normal permissions; sessions already running may still have rm/mv/cp/sed -i/dotnet ef denied until restarted.`)
+    this.emit()
+    return { ok: true, message: readOnly ? 'Mission is now read-only.' : 'Read-only lifted. Running sessions keep the shell deny rules until restarted; new workers are unrestricted.' }
+  }
+
   /** Pause: every agent mid-turn gets Esc; spawns, merges and deliveries are held. The human can still
    *  type to any agent. */
   pauseMission(id: string): void {
@@ -1747,6 +1894,11 @@ export class Missions implements ControlHandlers {
       if (a) this.gitWork = this.gitWork.then(() => this.routeCommitted(m, a)).catch((err) => this.orcNote(m, `merge error: ${String(err)}`))
     }
     for (const a of m.agents.values()) this.flushNotes(a)
+  }
+
+  /** The read-only settings a session of this mission is launched with, or null. */
+  private roOf(m: Mission): { reportPath: string } | null {
+    return m.readOnly ? { reportPath: m.reportPath } : null
   }
 
   /** Where a space's gate command comes from. index.ts wires this to Spaces. */
@@ -1908,6 +2060,7 @@ export class Missions implements ControlHandlers {
         model: agent.role === 'coordinator' ? mission.models.coordinator : mission.models.worker,
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
+        denyTools: mission.readOnly ? ReadOnlyDenyRules : undefined,
         ownStatusLine: ownerStatusLine(agent.cwd),
         systemPrompt: withGlobalRules(o.systemPrompt, claudeAccounts.configDirForMission(mission.id)),
         firstPrompt: o.firstPrompt,
@@ -1921,9 +2074,9 @@ export class Missions implements ControlHandlers {
   }
 
   private systemPromptFor(mission: Mission, a: Agent): string {
-    if (a.role === 'coordinator') return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission)))
+    if (a.role === 'coordinator') return this.withPreamble(mission.repoPath, coordinatorPrompt(mission.name, a.sessionName, mission.repoPath, mission.gating, this.pastRecordsFor(mission), this.roOf(mission)))
     const parent = a.parent ? mission.agents.get(a.parent) : null
-    return workerPrompt(mission.name, a.sessionName, parent?.sessionName ?? `${mission.name}/coordinator`)
+    return workerPrompt(mission.name, a.sessionName, parent?.sessionName ?? `${mission.name}/coordinator`, this.roOf(mission))
   }
 
   // Persistence and recovery --------------------------------------------------
@@ -1937,13 +2090,14 @@ export class Missions implements ControlHandlers {
         id: m.id, name: m.name, repoPath: m.repoPath, baseBranch: m.baseBranch, permissionMode: m.permissionMode,
         models: m.models, mainBranch: m.mainBranch, queueItemId: m.queueItemId, state: m.state, createdAt: m.createdAt, feed: m.feed.slice(-MaxFeed), gating: m.gating,
         split: m.split, merged: m.merged, branch: m.branch, worktree: m.worktree, integrationCommit: m.integrationCommit, review: m.review, gate: m.gate,
-        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded,
+        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded, readOnly: m.readOnly, reportPath: m.reportPath, approvals: m.approvals, verifierOverrides: m.verifierOverrides,
         agents: [...m.agents.values()].map((a) => ({
           ...agentView(a),
           transcriptPath: a.tally?.path ?? null,
           pid: a.pid ?? null,
           notes: a.notes,
-          ...(a.pendingQuestion ? { pendingQuestion: a.pendingQuestion } : {})
+          ...(a.pendingQuestion ? { pendingQuestion: a.pendingQuestion } : {}),
+          ...(a.pendingScope ? { pendingScope: true } : {})
         }))
       }))
     }
@@ -1963,7 +2117,7 @@ export class Missions implements ControlHandlers {
     }
     for (const sm of saved.missions) {
       if (this.missions.has(sm.id)) continue
-      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged, held: _held, ...rest } = sm
+      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged, held: _held, readOnly, reportPath, approvals, verifierOverrides, ...rest } = sm
       // Saved before per-role models: keep what it ran with (one model, or Claude Code's defaults).
       const legacy = legacyModel?.trim() || null
       const roleModels = models
@@ -1978,6 +2132,10 @@ export class Missions implements ControlHandlers {
         worktree: worktree ?? missionGit.legacyIntegrationPath(rest.repoPath, rest.name),
         merged: merged ?? [],
         held: [],
+        readOnly: readOnly === true,
+        reportPath: normalizeReportPath(reportPath ?? DefaultReportPath),
+        approvals: approvals ?? [],
+        verifierOverrides: verifierOverrides ?? [],
         review: review ?? null,
         integrated: integrated ?? null,
         // Saved with one integration only: it becomes the single entry.
@@ -1991,7 +2149,7 @@ export class Missions implements ControlHandlers {
       this.missions.set(mission.id, mission)
       this.feedSeq = Math.max(this.feedSeq, ...mission.feed.map((f) => f.id))
       for (const sa of savedAgents) {
-        const { transcriptPath, pid, notes, pendingQuestion, ...view } = sa
+        const { transcriptPath, pid, notes, pendingQuestion, pendingScope, ...view } = sa
         // A process that outlived the app and is still this agent's session: end it first.
         if (pid && opts.isOrphan(pid, sa.sessionId)) {
           opts.kill(pid)
@@ -2018,7 +2176,8 @@ export class Missions implements ControlHandlers {
           pid: null,
           lastActivityAt: Date.now(),
           lastHumanAt: null,
-          pendingQuestion: pendingQuestion ?? null
+          pendingQuestion: pendingQuestion ?? null,
+          ...(pendingScope ? { pendingScope: true } : {})
         }
         mission.agents.set(agent.name, agent)
         this.byTerminal.set(agent.terminalId, agent)
@@ -2164,6 +2323,7 @@ function agentView(a: Agent): AgentView {
     sessionId: a.sessionId,
     terminalId: a.terminalId,
     question: a.question,
+    ...(a.pendingScope && a.question ? { questionScopeChange: true } : {}),
     ...(a.questionOptions ? { questionOptions: a.questionOptions } : {}),
     doneSummary: a.doneSummary,
     ...(a.report ? { report: a.report } : {}),
