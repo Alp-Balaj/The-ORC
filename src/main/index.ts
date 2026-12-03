@@ -279,6 +279,8 @@ const control = new ControlServer({
   stopAgent: (c, n, r) => missions.stopAgent(c, n, r),
   proposeSplit: (c, s, w) => missions.proposeSplit(c, s, w),
   integrateMission: (c, corr) => missions.integrateMission(c, corr),
+  runQaTool: (c, f) => missions.runQaTool(c, f),
+  reportQa: (c, v, s, f) => missions.reportQa(c, v, s, f),
   setReady: (c, r, why) => missions.setReady(c, r, why),
   suggestRule: (c, input) => {
     const info = missions.callerInfo(c)
@@ -337,15 +339,20 @@ const control = new ControlServer({
     // A FAIL verdict always needs the human's confirmation with a written reason, even with the confirm opt-out.
     const blocks = await missions.mergeBlocks(repo)
     const hard = blocks.some((b) => b.blocking)
+    // Missions without a passed QA run: the human is always asked (never refused for it).
+    const skips = missions.qaSkips(repo)
     let override: VerifierOverride | undefined
-    if (hard || !readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
+    if (hard || skips.length || !readMainToolSettings(mainToolSettingsFile()).skipMergeConfirm) {
       const diff = await missions.orcDiff(repo)
       const res = await mainConfirms.requestOverridable({
         tool: 'merge_to_main',
         title: `Merge to main in ${basename(repo)}?`,
-        detail: diff
-          ? [`${diff.head} into ${diff.base}`, `${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files.length} file${diff.files.length === 1 ? '' : 's'}`]
-          : ['The ORC branch into main'],
+        detail: [
+          ...(diff
+            ? [`${diff.head} into ${diff.base}`, `${diff.commits} commit${diff.commits === 1 ? '' : 's'}, ${diff.files.length} file${diff.files.length === 1 ? '' : 's'}`]
+            : ['The ORC branch into main']),
+          ...(skips.length ? [`Are you sure you want to skip QA? No passed QA run: ${skips.map((x) => `${x.name} (${x.state === 'none' ? 'never run' : x.state})`).join(', ')}`] : [])
+        ],
         ...(blocks.length ? { verifierBlocks: blocks } : {})
       })
       if (!res.ok) return 'cancelled by human'
@@ -583,6 +590,8 @@ ipcMain.handle('missions:stop-worker', (_e, id: string, agent: string) => missio
 ipcMain.handle('missions:worker-diff', (_e, id: string, agent: string) => missions.workerDiff(id, agent))
 ipcMain.handle('missions:dismiss-agent', (_e, id: string, agent: string) => missions.dismissAgent(id, agent))
 ipcMain.handle('missions:diff', (_e, id: string) => missions.missionDiff(id))
+ipcMain.handle('missions:run-qa', (_e, id: string, focus?: string) => missions.runQa(id, focus ?? null, 'button'))
+ipcMain.handle('orc:qa-skips', (_e, repo: string) => missions.qaSkips(repo))
 ipcMain.handle('missions:run-gate', (_e, id: string) => {
   const m = missions.views().find((x) => x.id === id)
   return m ? missions.runGate(id, spaces.gateCommand(m.repoPath)) : undefined
