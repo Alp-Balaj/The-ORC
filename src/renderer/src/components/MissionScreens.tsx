@@ -8,6 +8,7 @@ import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { openIntegrations, AheadOfMainNote } from './IntegrationTimeline'
+import { useQaSkipConfirm } from './QaControls'
 
 /** Plan check: the coordinator's proposed split, waiting for the human. */
 export function SplitPanel({ mission }: { mission: MissionView }): React.JSX.Element | null {
@@ -357,6 +358,7 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
   const [pushing, setPushing] = useState(false)
   const [pushed, setPushed] = useState<{ ok: boolean; message: string } | null>(null)
   useEffect(() => { void window.orc.pushTarget(repo).then(setTarget).catch(() => setTarget(null)) }, [repo, result])
+  const qaSkip = useQaSkipConfirm(repo)
   const noRemote = !!target && !target.remote
   const nothing = !!diff && diff.files.length === 0 && diff.commits === 0
 
@@ -413,14 +415,14 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
             <Button
               className="mt-3 w-full"
               disabled={busy || nothing}
-              onClick={async () => {
+              onClick={() => qaSkip.guard(async () => {
                 setBusy(true)
                 const r = await window.orc.mergeToMain(repo)
                 setResult(r)
                 setBusy(false)
                 // The merged missions are cleared out of the list.
                 if (r.ok) onCleared?.(r.cleared ?? 0, r.message)
-              }}
+              })}
               data-testid="confirm-main-merge"
             >
               {busy ? <Loader2 className="animate-spin" /> : <GitMerge />} Merge to {main}
@@ -472,6 +474,7 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
           </section>
         </aside>
       </div>
+      {qaSkip.dialog}
     </div>
   )
 }

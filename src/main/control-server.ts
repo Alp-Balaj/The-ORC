@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import type { QaFinding } from '../shared/types.ts'
 
 export interface HookEvent {
   hook_event_name: string
@@ -35,12 +36,16 @@ export interface ControlHandlers {
   /** Coordinator only: integrate the caller's mission into the repo's ORC branch. */
   integrateMission(caller: string, corrections?: string[]): Promise<string>
   setReady(caller: string, ready: boolean, reason: string | null): string
+  /** Coordinator only: starts a QA session on the mission's current work. Returns at once. */
+  runQaTool(caller: string, focus: string | null): Promise<string>
+  /** QA sessions only: records the verdict; The ORC then ends the session and tells the coordinator. */
+  reportQa(caller: string, verdict: 'pass' | 'fail', summary: string, findings: QaFinding[]): string
   /** Returns the hook's stdout (JSON for Claude Code), or null for none. */
   hookEvent(caller: string, event: HookEvent): string | null
 }
 
 /** The server's full handler set: the mission layer's, plus what index.ts answers itself. */
-export type CallerRole = 'coordinator' | 'worker' | 'merger' | 'main'
+export type CallerRole = 'coordinator' | 'worker' | 'merger' | 'qa' | 'main'
 
 export interface ServerHandlers extends ControlHandlers {
   /** Coordinator only: suggests a change to the global rules file; the human accepts or dismisses it. */
@@ -95,9 +100,10 @@ function text(t: string): { content: { type: 'text'; text: string }[] } {
 /** Tools each role sees (fewer definitions = fewer tokens per turn). Runtime checks in the
  *  handlers stay as a backstop. A null role (unresolvable caller) gets every tool. */
 const RoleTools: Record<CallerRole, ReadonlySet<string>> = {
-  coordinator: new Set(['spawn_agent', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule']),
+  coordinator: new Set(['spawn_agent', 'ask_human', 'stop_agent', 'propose_split', 'integrate_mission', 'set_ready', 'search_history', 'add_to_queue', 'suggest_rule', 'run_qa']),
   worker: new Set(['report_done', 'ask_human', 'search_history']),
   merger: new Set(['report_done', 'ask_human', 'search_history']),
+  qa: new Set(['report_qa', 'ask_human', 'search_history']),
   main: new Set(['ask_human', 'search_history', 'list_missions', 'start_mission', 'merge_to_main', 'push', 'missions_summary', 'stop_mission'])
 }
 
@@ -216,6 +222,30 @@ function buildMcp(caller: string, h: ServerHandlers): McpServer {
       inputSchema: { corrections: z.array(z.string().max(300)).max(12).optional().describe('Curated corrections, one line each; [] if none') }
     },
     async ({ corrections }) => text(await h.integrateMission(caller, corrections))
+  )
+  server.registerTool(
+    'run_qa',
+    {
+      description:
+        'Coordinator only, optional, on demand: start a QA session that tests the mission\'s current work (in your worktree) with the repo\'s free checks. Returns at once; the verdict and findings arrive later as an [The ORC] message. One run at a time.',
+      inputSchema: { focus: z.string().optional().describe('What the QA session should concentrate on') }
+    },
+    async ({ focus }) => text(await h.runQaTool(caller, focus?.trim() || null))
+  )
+  server.registerTool(
+    'report_qa',
+    {
+      description: 'QA sessions only: end your QA run with the verdict. Call exactly once; The ORC then ends your session.',
+      inputSchema: {
+        verdict: z.enum(['pass', 'fail']),
+        summary: z.string().min(1).describe('What you ran and what passed, few lines'),
+        findings: z
+          .array(z.object({ severity: z.enum(['high', 'medium', 'low']), title: z.string().min(1), detail: z.string() }))
+          .max(30)
+          .describe('One entry per problem found ([] if none)')
+      }
+    },
+    async ({ verdict, summary, findings }) => text(h.reportQa(caller, verdict, summary, findings))
   )
   server.registerTool(
     'set_ready',

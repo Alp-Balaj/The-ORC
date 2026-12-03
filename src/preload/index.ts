@@ -1,6 +1,6 @@
 import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { VerifierOverride } from '../shared/read-only.ts'
-import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest, VerifierBlockView } from '../shared/types.ts'
+import type { EnrollmentScan, GithubAccountView, MainConfirmRequest, MainToolSettings, MainSessionView, AppRunView, AutopilotPatch, AutopilotView, DiffView, MissionView, PermissionMode, PlanUsageView, QaRunView, QaSkip, QueueView, RoleModels, RulesView, SpaceView, StartMissionRequest, VerifierBlockView } from '../shared/types.ts'
 import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-types.ts'
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
@@ -66,6 +66,10 @@ const api = {
   missionDiff: (id: string): Promise<DiffView | null> => ipcRenderer.invoke('missions:diff', id),
   integrationDiff: (id: string, n: number): Promise<DiffView | null> => ipcRenderer.invoke('missions:integration-diff', id, n),
   runGate: (id: string): Promise<void> => ipcRenderer.invoke('missions:run-gate', id),
+  /** Starts a QA session on the mission's current work (one at a time: a second call returns the running one). */
+  runQa: (missionId: string, focus?: string): Promise<{ ok: boolean; message: string; run?: QaRunView }> => ipcRenderer.invoke('missions:run-qa', missionId, focus),
+  /** Missions awaiting Merge to main whose latest QA run is missing or did not pass (read-only). */
+  qaSkips: (repo: string): Promise<QaSkip[]> => ipcRenderer.invoke('orc:qa-skips', repo),
   /** Checkpointed: sends the coordinator the human's note; it makes the changes and integrates again. */
   requestChanges: (id: string, note: string): Promise<void> => ipcRenderer.invoke('missions:request-changes', id, note),
   /** Sends the Verifier's findings to the mission's coordinator. */
