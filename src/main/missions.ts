@@ -2,9 +2,9 @@ import { withGlobalRules } from './global-rules.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type RoleModels, type ScopeApproval, type SplitView, type StartMissionRequest, type VerifierBlockView, type VerifierOverrideRecord, type VerifierView } from '../shared/types.ts'
+import { DefaultRoleModels, ModelRoles, settledStatus, type AgentRole, type AgentView, type DiffView, type FeedEntry, type GateView, type Gating, type IntegratedView, type IntegrationEntry, type MissionView, type QaFinding, type QaRunView, type QaSkip, type RoleModels, type ScopeApproval, type SplitView, type StartMissionRequest, type VerifierBlockView, type VerifierOverrideRecord, type VerifierView } from '../shared/types.ts'
 import { claudeAccounts } from './claude-accounts.ts'
-import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
+import { claudeArgs, coordinatorPrompt, ownerStatusLine, mergerPrompt, orcMergerPrompt, qaPrompt, sessionEnv, workerPrompt } from './claude-launch.ts'
 import type { ControlHandlers, HookEvent } from './control-server.ts'
 import * as gitOps from './git-worktrees.ts'
 import type { TerminalHost } from './terminals.ts'
@@ -60,7 +60,9 @@ export interface SavedState {
   /** Fields missing from older saves: models/mainBranch/queueItemId (before 2026-11-22 `model` held
    *  the one model), branch/worktree (before the mission worktree: integration/<name> and its
    *  _integration worktree), review (before checkpoints), held (before the mission worktree). */
-  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review' | 'held' | 'readOnly' | 'reportPath' | 'approvals' | 'verifierOverrides'> & {
+  missions: (Omit<Mission, 'agents' | 'models' | 'mainBranch' | 'queueItemId' | 'integrated' | 'integrations' | 'integrateError' | 'readyHold' | 'branch' | 'worktree' | 'review' | 'held' | 'readOnly' | 'reportPath' | 'approvals' | 'verifierOverrides' | 'qaRuns'> & {
+    /** Missing in saves from before QA sessions. */
+    qaRuns?: QaRunView[]
     readOnly?: boolean
     reportPath?: string
     approvals?: ScopeApproval[]
@@ -149,6 +151,8 @@ interface Mission {
   /** Human sign-offs for work beyond the brief. */
   approvals: ScopeApproval[]
   verifierOverrides: VerifierOverrideRecord[]
+  /** QA session runs, oldest first. */
+  qaRuns: QaRunView[]
 }
 
 /** A mission saved before the history existed: its one integration is the only entry. */
@@ -338,7 +342,8 @@ export class Missions implements ControlHandlers {
         reportPath: m.reportPath,
         approvals: m.approvals,
         verifierOverrides: m.verifierOverrides,
-        verifierBlock: this.verifierBlockOf(m, false)
+        verifierBlock: this.verifierBlockOf(m, false),
+        qaRuns: m.qaRuns
       }
     })
   }
@@ -401,7 +406,8 @@ export class Missions implements ControlHandlers {
       readOnly: req.readOnly === true,
       reportPath: normalizeReportPath(req.reportPath ?? DefaultReportPath),
       approvals: [],
-      verifierOverrides: []
+      verifierOverrides: [],
+      qaRuns: []
     }
     if (mission.readOnly) mission.brief = `${mission.brief ?? ''}${mission.brief ? '\n\n' : ''}[The ORC] READ-ONLY MISSION: no code changes; write only under ${mission.reportPath}.`
     this.missions.set(mission.id, mission)
@@ -452,6 +458,7 @@ export class Missions implements ControlHandlers {
     if (!m || m.state === 'stopped') return
     m.state = 'stopped'
     for (const a of m.agents.values()) {
+      if (a.role === 'qa' && !a.shutDown) this.qaAbort(m, a, 'the mission was stopped')
       this.terminals.kill(a.terminalId)
       if (a.status !== 'done') {
         a.status = 'exited'
@@ -568,6 +575,7 @@ export class Missions implements ControlHandlers {
   reportDone(callerTerminal: string, summary: string, extra?: { done?: string; left?: string; needsFromHuman?: string }): string {
     const a = this.byTerminal.get(callerTerminal)
     if (!a || a.role === 'coordinator') return 'Coordinators do not call report_done: send your report to the main session with SendMessage.'
+    if (a.role === 'qa') return 'QA sessions do not call report_done: end your run with report_qa.'
     const mission = this.missions.get(a.missionId)!
     const clean = (t?: string): string | null => t?.trim() || null
     const report = { done: clean(extra?.done) ?? summary, left: clean(extra?.left), needsFromHuman: clean(extra?.needsFromHuman) }
@@ -585,6 +593,142 @@ export class Missions implements ControlHandlers {
 
   /** Chain of git work after reports, so tests can await it. */
   gitWork: Promise<void> = Promise.resolve()
+
+  // QA sessions -------------------------------------------------------------
+
+  /** Missions whose QA run is being set up (between the request and the launch): one run at a time. */
+  private qaStarting = new Set<string>()
+
+  /** Starts a QA session on the mission's current work (cwd = the mission worktree). Nothing calls this
+   *  on its own: the header button (IPC) or the coordinator's run_qa. A second request while one runs
+   *  returns that run. */
+  async runQa(missionId: string, focus: string | null = null, trigger: QaRunView['trigger'] = 'button'): Promise<{ ok: boolean; message: string; run?: QaRunView }> {
+    const mission = this.missions.get(missionId)
+    if (!mission) return { ok: false, message: 'no such mission' }
+    const running = mission.qaRuns.find((r) => r.state === 'running')
+    if (running) return { ok: false, run: running, message: `QA is already running (${running.sessionName}, on ${running.commit.slice(0, 8)}, started ${new Date(running.startedAt).toLocaleTimeString()}). Its verdict arrives as a message starting with [The ORC].` }
+    if (this.qaStarting.has(mission.id)) return { ok: false, message: 'QA is already starting for this mission.' }
+    if (mission.state !== 'running') return { ok: false, message: 'This mission is stopped.' }
+    if (mission.paused) return { ok: false, message: 'The human paused this mission: no new sessions start until it resumes.' }
+    if (mission.mergedToMain) return { ok: false, message: 'This mission is already in main.' }
+    if (!existsSync(mission.worktree)) return { ok: false, message: 'The mission worktree is missing.' }
+    this.qaStarting.add(mission.id)
+    let name: string | null = null
+    try {
+      const head = await missionGit.git(mission.worktree, ['rev-parse', 'HEAD'], { allowFail: true })
+      const commit = head.code === 0 ? head.stdout.trim() : ''
+      if (!commit) return { ok: false, message: 'could not read the mission branch HEAD.' }
+      const diff = await this.git.combinedDiff(mission.repoPath, this.refOf(mission), mission.baseBranch, mission.integrations[0]?.commit).catch(() => null)
+      if (mission.state !== 'running') return { ok: false, message: 'This mission is stopped.' }
+      let n = 1
+      while (mission.agents.has(`qa-${n}`)) n++
+      name = `qa-${n}`
+      const sessionName = `${mission.name}/${name}`
+      const focusText = focus?.trim() || null
+      const coord = [...mission.agents.values()].find((x) => x.role === 'coordinator')
+      const reports = [...mission.agents.values()].filter((x) => x.role === 'worker' && x.doneSummary)
+      const task = `QA test the mission's current work at ${commit.slice(0, 8)}.${focusText ? ` Focus: ${focusText}` : ''} End with report_qa.`
+      this.launch(mission, {
+        name,
+        sessionName,
+        role: 'qa',
+        parent: coord?.name ?? null,
+        task,
+        cwd: mission.worktree,
+        branch: null,
+        systemPrompt: qaPrompt(mission.name, sessionName, coord?.sessionName ?? `${mission.name}/coordinator`, {
+          commit,
+          brief: (mission.brief ?? '').slice(0, 4000),
+          summary: reports.map((x) => `- ${x.name}: ${x.doneSummary}`).join('\n').slice(0, 4000),
+          diffStat: diff ? diff.files.slice(0, 200).map((f) => `${f.path} +${f.added} -${f.removed}`).join('\n') : '',
+          base: mission.baseBranch,
+          focus: focusText,
+          gate: this.gateCommandFor(mission.repoPath)
+        }),
+        firstPrompt: task
+      })
+      const run: QaRunView = { id: randomUUID(), startedAt: Date.now(), endedAt: null, state: 'running', trigger, commit, focus: focusText, sessionName, findings: [], summary: null }
+      mission.qaRuns.push(run)
+      this.feed(mission, { kind: 'orc', from: trigger === 'button' ? 'you' : (coord?.name ?? 'coordinator'), to: name, text: `QA started on ${commit.slice(0, 8)}${focusText ? `: ${oneLine(focusText, 100)}` : ''}` })
+      return { ok: true, run, message: `Started QA session "${sessionName}" on ${commit.slice(0, 8)}. Its verdict and findings arrive later as a message starting with [The ORC]; do not wait for it.` }
+    } catch (err) {
+      const a = name ? mission.agents.get(name) : undefined
+      if (a) {
+        this.byTerminal.delete(a.terminalId)
+        if (a.token) this.byToken.delete(a.token)
+        mission.agents.delete(a.name)
+        this.emit()
+      }
+      return { ok: false, message: `could not start QA: ${oneLine(String((err as Error).message ?? err), 300)}` }
+    } finally {
+      this.qaStarting.delete(mission.id)
+    }
+  }
+
+  /** orc MCP `run_qa` (coordinator only). */
+  async runQaTool(callerTerminal: string, focus: string | null): Promise<string> {
+    const a = this.byTerminal.get(callerTerminal)
+    if (!a) throw new Error('unknown caller')
+    if (a.role !== 'coordinator') return 'Only the coordinator starts QA runs.'
+    const r = await this.runQa(a.missionId, focus, 'coordinator')
+    return r.ok ? r.message : `Not started: ${r.message}`
+  }
+
+  /** orc MCP `report_qa` (QA sessions only): records the verdict, ends the session, tells the coordinator. */
+  reportQa(callerTerminal: string, verdict: 'pass' | 'fail', summary: string, findings: QaFinding[]): string {
+    const a = this.byTerminal.get(callerTerminal)
+    if (!a || a.role !== 'qa') return 'Only a QA session calls report_qa.'
+    const mission = this.missions.get(a.missionId)!
+    const run = mission.qaRuns.find((r) => r.state === 'running' && r.sessionName === a.sessionName)
+    if (!run) return 'This QA run has already ended. Do nothing more.'
+    const clean = findings.slice(0, 30).map((f) => ({ severity: f.severity, title: f.title.trim().slice(0, 200), detail: f.detail.trim().slice(0, 2000) }))
+    this.qaEnd(mission, a, run, verdict === 'pass' ? 'passed' : 'failed', summary.trim() || null, clean)
+    return 'Verdict recorded. Your session ends now; do nothing more.'
+  }
+
+  /** Ends a QA session's run without a verdict (exited, stopped, mission stopped). */
+  private qaAbort(mission: Mission, a: Agent, why: string): void {
+    const run = mission.qaRuns.find((r) => r.state === 'running' && r.sessionName === a.sessionName)
+    if (run) this.qaEnd(mission, a, run, 'error', why, [])
+    else a.shutDown = true
+  }
+
+  /** Records the run's end, ends the session (after the tool reply lands) and messages the coordinator. */
+  private qaEnd(mission: Mission, a: Agent, run: QaRunView, state: 'passed' | 'failed' | 'error', summary: string | null, findings: QaFinding[]): void {
+    run.state = state
+    run.summary = summary
+    run.findings = findings
+    run.endedAt = Date.now()
+    // Shut down now: its exit is expected and nothing brings it back.
+    a.shutDown = true
+    const label = state === 'passed' ? 'PASSED' : state === 'failed' ? 'FAILED' : 'ENDED WITHOUT A VERDICT'
+    this.feed(mission, { kind: 'orc', from: a.name, to: null, text: `QA ${label.toLowerCase()} on ${run.commit.slice(0, 8)}${findings.length ? ` (${findings.length} finding${findings.length === 1 ? '' : 's'})` : ''}`, status: state === 'passed' ? 'ok' : 'failed' })
+    const list = findings.map((f, i) => `${i + 1}. [${f.severity}] ${f.title}${f.detail ? `: ${f.detail}` : ''}`).join(' ')
+    this.record(mission, `QA ${state} (${run.sessionName})`, `Commit \`${run.commit}\`.${run.focus ? ` Focus: ${run.focus}.` : ''}\n\n${summary ?? ''}${findings.length ? `\n\n${findings.map((f) => `- [${f.severity}] **${f.title}**: ${f.detail}`).join('\n')}` : ''}`)
+    setTimeout(() => {
+      if (a.status !== 'exited') this.endAgent(mission, a, 'orc', `QA ${label.toLowerCase()}`)
+    }, 400)
+    if (mission.state === 'running') {
+      const by = run.trigger === 'button' ? ' The human started this run.' : ''
+      const body = state === 'error' ? ` Reason: ${summary ?? 'unknown'}.` : ` ${summary ?? ''}${findings.length ? ` Findings: ${list}` : ' No findings.'}`
+      const next = state === 'failed' ? ' Fix what is real through your workers; you may call run_qa again afterwards.' : ''
+      this.deliverToCoordinator(mission, `[The ORC] QA ${label} (${run.sessionName}, commit ${run.commit.slice(0, 8)}${run.focus ? `, focus: ${oneLine(run.focus, 100)}` : ''}).${by}${body}`.slice(0, 3500) + next)
+    }
+    this.emit()
+  }
+
+  /** Missions awaiting Merge to main (integrated, not in main) whose latest QA run is missing or did
+   *  not pass. Read-only: Merge to main never refuses for this; the UI and merge_to_main ask the human. */
+  qaSkips(repo: string): QaSkip[] {
+    const out: QaSkip[] = []
+    for (const m of this.missions.values()) {
+      if (m.repoPath !== repo || !m.integrated || m.mergedToMain) continue
+      const last = m.qaRuns.at(-1)
+      if (last?.state === 'passed') continue
+      out.push({ missionId: m.id, name: m.name, state: last ? last.state as QaSkip['state'] : 'none' })
+    }
+    return out
+  }
 
   proposeSplit(callerTerminal: string, summary: string, workers: { name: string; task: string }[]): string {
     const a = this.byTerminal.get(callerTerminal)
@@ -1308,6 +1452,11 @@ export class Missions implements ControlHandlers {
   stopWorker(missionId: string, name: string): void {
     const mission = this.missions.get(missionId)
     const a = mission?.agents.get(name)
+    if (mission && a?.role === 'qa') {
+      // A QA session: its run ends without a verdict.
+      if (!a.shutDown && a.status !== 'exited') this.qaAbort(mission, a, 'stopped by you')
+      return
+    }
     if (!mission || !a || a.role !== 'worker') throw new Error(`no worker named "${name}"`)
     if (mission.state !== 'running') throw new Error('this mission is stopped')
     if (a.status === 'exited') return
@@ -1597,6 +1746,7 @@ export class Missions implements ControlHandlers {
       activity: failedToStart ? `claude exited before starting (code ${exitCode}): see its terminal` : a.activity,
       inTurn: false
     })
+    if (a.role === 'qa' && !a.shutDown) this.qaAbort(this.missions.get(a.missionId)!, a, 'the QA session exited without a verdict')
     if (a.mergerFor && !a.shutDown) {
       const mission = this.missions.get(a.missionId)!
       this.gitWork = this.gitWork.then(() => this.mergerFailed(mission, a, 'exited before finishing')).catch((err) => this.orcNote(mission, `merge error: ${String(err)}`))
@@ -2085,7 +2235,7 @@ export class Missions implements ControlHandlers {
         token: agent.token,
         controlPort: this.controlPort,
         permissionMode: mission.permissionMode,
-        model: agent.role === 'coordinator' ? mission.models.coordinator : mission.models.worker,
+        model: agent.role === 'coordinator' ? mission.models.coordinator : agent.role === 'qa' ? mission.models.qa : mission.models.worker,
         agentRole: agent.role,
         subagentModel: mission.models.subagent,
         advisorModel: mission.models.advisor,
@@ -2123,7 +2273,7 @@ export class Missions implements ControlHandlers {
         id: m.id, name: m.name, repoPath: m.repoPath, baseBranch: m.baseBranch, permissionMode: m.permissionMode,
         models: m.models, mainBranch: m.mainBranch, queueItemId: m.queueItemId, state: m.state, createdAt: m.createdAt, feed: m.feed.slice(-MaxFeed), gating: m.gating,
         split: m.split, merged: m.merged, branch: m.branch, worktree: m.worktree, integrationCommit: m.integrationCommit, review: m.review, gate: m.gate,
-        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded, readOnly: m.readOnly, reportPath: m.reportPath, approvals: m.approvals, verifierOverrides: m.verifierOverrides,
+        verifier: m.verifier?.status === 'running' ? null : m.verifier, mergedToMain: m.mergedToMain, integrated: m.integrated, integrations: m.integrations, readyHold: m.readyHold, integrateError: m.integrateError, brief: m.brief, paused: m.paused, recorded: m.recorded, readOnly: m.readOnly, reportPath: m.reportPath, approvals: m.approvals, verifierOverrides: m.verifierOverrides, qaRuns: m.qaRuns,
         agents: [...m.agents.values()].map((a) => ({
           ...agentView(a),
           transcriptPath: a.tally?.path ?? null,
@@ -2150,11 +2300,11 @@ export class Missions implements ControlHandlers {
     }
     for (const sm of saved.missions) {
       if (this.missions.has(sm.id)) continue
-      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged, held: _held, readOnly, reportPath, approvals, verifierOverrides, ...rest } = sm
+      const { agents: savedAgents, model: legacyModel, models, mainBranch, queueItemId, integrated, integrations, integrateError, readyHold, branch, worktree, review, merged, held: _held, readOnly, reportPath, approvals, verifierOverrides, qaRuns, ...rest } = sm
       // Saved before per-role models: keep what it ran with (one model, or Claude Code's defaults).
       const legacy = legacyModel?.trim() || null
       const roleModels = models
-        ? (Object.fromEntries(ModelRoles.map((r) => [r, models[r] ?? (r === 'worker' ? (models as Record<string, string | null>).lead ?? null : null)])) as RoleModels)
+        ? (Object.fromEntries(ModelRoles.map((r) => [r, models[r] ?? (r === 'worker' ? (models as Record<string, string | null>).lead ?? null : r === 'qa' && !('qa' in models) ? DefaultRoleModels.qa : null)])) as RoleModels)
         : ({ ...Object.fromEntries(ModelRoles.map((r) => [r, legacy])), advisor: null } as RoleModels)
       const mission: Mission = {
         ...rest,
@@ -2169,6 +2319,8 @@ export class Missions implements ControlHandlers {
         reportPath: normalizeReportPath(reportPath ?? DefaultReportPath),
         approvals: approvals ?? [],
         verifierOverrides: verifierOverrides ?? [],
+        // A QA session is not resumed: a run cut off by the restart has no verdict.
+        qaRuns: (qaRuns ?? []).map((r) => (r.state === 'running' ? { ...r, state: 'error' as const, summary: 'interrupted by restart', endedAt: Date.now() } : r)),
         review: review ?? null,
         integrated: integrated ?? null,
         // Saved with one integration only: it becomes the single entry.
@@ -2190,7 +2342,8 @@ export class Missions implements ControlHandlers {
         }
         // Merge agents do not come back: their merge state was not saved (a worker's conflict is retried below).
         // Merge agents saved before the merger role had role 'worker' and no branch.
-        if (view.role === 'merger' || (view.role === 'worker' && !view.branch)) continue
+        // QA sessions do not come back either (their runs ended above).
+        if (view.role === 'merger' || view.role === 'qa' || (view.role === 'worker' && !view.branch)) continue
         const merge = ((view.merge as string) === 'review' ? 'committed' : view.merge) ?? null
         const agent: Agent = {
           ...view,
@@ -2292,7 +2445,7 @@ export class Missions implements ControlHandlers {
     const m = this.missions.get(id)
     if (!m || m.state !== 'stopped') return
     if (m.mergedToMain) throw new Error('this mission was merged to main and its worktrees removed; start a new mission instead')
-    const back = [...m.agents.values()].filter((a) => !a.shutDown && a.role !== 'merger')
+    const back = [...m.agents.values()].filter((a) => !a.shutDown && a.role !== 'merger' && a.role !== 'qa')
     const live = this.liveIn(m.repoPath)
     const limit = this.liveLimitFor(m.repoPath)
     const wanted = back.filter((a) => a.status !== 'done').length

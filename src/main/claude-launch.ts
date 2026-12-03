@@ -27,6 +27,8 @@ export const DeniedSubagentTools = ['Agent', 'Task']
 const OrcTools = [
   'mcp__orc__spawn_agent',
   'mcp__orc__report_done',
+  'mcp__orc__report_qa',
+  'mcp__orc__run_qa',
   'mcp__orc__ask_human',
   'mcp__orc__propose_split',
   'mcp__orc__suggest_rule',
@@ -107,18 +109,18 @@ export interface LaunchSpec {
   /** `--effort` level; default by role (see defaultEffort). */
   effort?: 'low' | 'medium' | 'high'
   /** Mission role, for the default effort. */
-  agentRole?: 'coordinator' | 'worker' | 'merger'
+  agentRole?: 'coordinator' | 'worker' | 'merger' | 'qa'
 }
 
 /** Percent of the context window at which Claude Code auto-compacts (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). */
 const AutoCompactPct = '75'
 
 /** Effort by role. Coordinators plan and workers write the code, so both get medium: at low,
- *  workers finished in under a minute and shipped unchecked work. Merge agents and the main
+ *  workers finished in under a minute and shipped unchecked work. QA sessions test: medium. Merge agents and the main
  *  session mostly relay or make small edits, so low. Without a role, the session name decides
  *  (`<mission>/coordinator` is medium). */
-export function defaultEffort(sessionName: string, role?: 'coordinator' | 'worker' | 'merger' | 'main'): 'low' | 'medium' {
-  if (role) return role === 'coordinator' || role === 'worker' ? 'medium' : 'low'
+export function defaultEffort(sessionName: string, role?: 'coordinator' | 'worker' | 'merger' | 'qa' | 'main'): 'low' | 'medium' {
+  if (role) return role === 'coordinator' || role === 'worker' || role === 'qa' ? 'medium' : 'low'
   return sessionName.endsWith('/coordinator') ? 'medium' : 'low'
 }
 
@@ -327,6 +329,9 @@ export function coordinatorPrompt(mission: string, sessionName: string, repo: st
     'Pass `corrections`: list what the human corrected, steered or sent back, one line each (the correction and the',
     'lesson), only things worth remembering; leave empty if none. They become the record\'s Corrections section.',
     'Then send the main session a short report with SendMessage: what changed and what was verified.',
+    'Optional, on demand only (the human asks, or you want an independent check): `mcp__orc__run_qa` (optional `focus`)',
+    'starts a QA session that tests the mission\'s current work in your worktree. It returns at once; its verdict and',
+    'findings arrive later as a [The ORC] message. Nothing runs it automatically and integration never waits for it.',
     'Never commit, merge, push or manage branches: The ORC does that.',
     'A message starting "[The ORC] The human ... requests changes" or "[The ORC] The human sent you the Verifier\'s',
     'findings" means: fix what is real (through your workers), then call `mcp__orc__integrate_mission` again.',
@@ -456,4 +461,45 @@ export function orcMergerPrompt(mission: string, sessionName: string, coordinato
     'If you cannot resolve it safely, call report_done with a summary that starts with "CANNOT RESOLVE:"',
     'and the reason; the integration is then refused. Do not wait for replies; be quick.'
   ].join(' ')
+}
+
+export interface QaPromptInput {
+  commit: string
+  /** The mission brief. */
+  brief: string
+  /** The workers' done summaries. */
+  summary: string
+  /** Changed files vs the mission's base branch. */
+  diffStat: string
+  base: string
+  focus: string | null
+  gate: string | null
+}
+
+/** A QA tester: a real interactive session in the mission worktree (the coordinator's cwd). It may run
+ *  things but never edits the mission's files; it ends with report_qa and The ORC then ends it. */
+export function qaPrompt(mission: string, sessionName: string, coordinator: string, q: QaPromptInput): string {
+  return [
+    `You are the QA tester "${sessionName}" in The ORC mission "${mission}".`,
+    `Your coordinator is the Claude Code session named "${coordinator}".`,
+    `You test the mission's current work. Your current directory is the mission's worktree (the coordinator's, shared),`,
+    `at commit ${q.commit} on the mission branch, possibly with uncommitted work merged in since.`,
+    `The mission brief: ${q.brief || '(no brief text)'}`,
+    `What the workers reported done: ${q.summary || '(no reports yet)'}`,
+    `Changed files (diff stat vs the base branch ${q.base}):\n${q.diffStat || '(none)'}\n`,
+    q.focus ? `Focus especially on: ${q.focus}` : '',
+    'You may RUN things: install dependencies, typecheck, build, run the repo\'s own FREE checks, scratch scripts, and the',
+    'hidden UI replay if the repo\'s CLAUDE.md describes it (follow its rules there: it also says what never to run).',
+    'NEVER run billed or e2e tests (anything that starts paid Claude sessions or the CLAUDE.md calls billed).',
+    q.gate ? `The space\'s gate command is \`${q.gate}\`; run it.` : '',
+    'Check that the work does what the brief asks, nothing obviously breaks, and look for real bugs and regressions.',
+    'You must NOT modify the mission\'s files: no edits to tracked files, no new files in this worktree (they would be',
+    'committed with the mission). Put scratch scripts and notes in your scratchpad directory or a temp folder.',
+    'Never run git commands that write, never quit or kill processes you did not start, and do not use Claude Code',
+    'subagents (the Agent / Task tool). If you are blocked on a decision only the human can make, call `mcp__orc__ask_human`.',
+    'Be efficient. When done, call the `mcp__orc__report_qa` tool (orc MCP server; load it with ToolSearch first if needed)',
+    'with verdict "pass" or "fail", a short summary (what you ran and what passed), and findings: one entry per problem',
+    '(severity high|medium|low, a short title, and detail with file, command and error output so it can be fixed).',
+    'Call it exactly once; The ORC then ends your session and sends the result to the coordinator.'
+  ].filter(Boolean).join(' ')
 }

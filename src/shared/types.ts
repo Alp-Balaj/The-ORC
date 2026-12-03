@@ -1,8 +1,10 @@
 /** coordinator: the mission's planner (spawns and messages the workers; never writes code).
  *  worker: a real Claude Code session in its own worktree and branch that does one task; the human
  *  can click into it and type to it. merger: the short-lived merge agent that resolves a conflict
- *  (a worker's merge into the mission branch, or the mission's into the ORC branch). */
-export type AgentRole = 'coordinator' | 'worker' | 'merger'
+ *  (a worker's merge into the mission branch, or the mission's into the ORC branch). qa: a QA
+ *  session testing the mission's current work in the mission worktree (never commits or merges;
+ *  ends with report_qa). */
+export type AgentRole = 'coordinator' | 'worker' | 'merger' | 'qa'
 
 /** working: mid-turn (or background tasks still running) · idle: turn finished · needs-you:
  *  waiting on a permission prompt or a question · done: reported done (a worker, until it gets new
@@ -215,6 +217,39 @@ export interface MissionView {
   verifierOverrides: VerifierOverrideRecord[]
   /** Latest verdict is FAIL and the mission is not in main: integrate / merge to main need an override reason. */
   verifierBlock: VerifierBlockView | null
+  /** QA runs, oldest first (the latest is last). */
+  qaRuns: QaRunView[]
+}
+
+export interface QaFinding {
+  severity: 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+}
+
+/** One QA session run on a mission (MissionView.qaRuns). */
+export interface QaRunView {
+  id: string
+  startedAt: number
+  endedAt: number | null
+  /** running until report_qa (passed/failed); error: ended without a verdict (exited, stopped, restart). */
+  state: 'running' | 'passed' | 'failed' | 'error'
+  trigger: 'button' | 'coordinator'
+  /** Mission branch HEAD when the run started (what it tested, plus any uncommitted work). */
+  commit: string
+  focus: string | null
+  /** "<mission>/qa-N". */
+  sessionName: string
+  findings: QaFinding[]
+  /** report_qa's summary, or why the run ended in error. */
+  summary: string | null
+}
+
+/** A mission awaiting Merge to main whose latest QA run is missing or did not pass (`qaSkips`). */
+export interface QaSkip {
+  missionId: string
+  name: string
+  state: 'none' | 'running' | 'failed' | 'error'
 }
 
 export interface IntegratedView {
@@ -313,13 +348,13 @@ export interface EnrollmentScan {
 
 /** Who a model setting applies to. worker = the worker sessions; subagent = any Agent-tool
  *  subagents (CLAUDE_CODE_SUBAGENT_MODEL); advisor = Claude Code's server-side advisor
- *  (`advisorModel` setting) for every session; verifier = the Verifier's claude -p. */
-export type ModelRole = 'coordinator' | 'worker' | 'subagent' | 'advisor' | 'verifier'
+ *  (`advisorModel` setting) for every session; verifier = the Verifier's claude -p; qa = QA sessions. */
+export type ModelRole = 'coordinator' | 'worker' | 'subagent' | 'advisor' | 'verifier' | 'qa'
 /** null: Claude Code's own default (for advisor: no advisor). */
 export type RoleModels = Record<ModelRole, string | null>
-export const ModelRoles: ModelRole[] = ['coordinator', 'worker', 'subagent', 'advisor', 'verifier']
+export const ModelRoles: ModelRole[] = ['coordinator', 'worker', 'subagent', 'advisor', 'verifier', 'qa']
 /** Owner's defaults (2026-11-22), chosen to save subscription usage. */
-export const DefaultRoleModels: RoleModels = { coordinator: 'sonnet', worker: 'sonnet', subagent: 'haiku', advisor: 'fable', verifier: 'sonnet' }
+export const DefaultRoleModels: RoleModels = { coordinator: 'sonnet', worker: 'sonnet', subagent: 'haiku', advisor: 'fable', verifier: 'sonnet', qa: 'sonnet' }
 
 /** One backlog task. Each becomes its own mission (stacked on the previous one only when maxParallel is 1). */
 export interface QueueItem {
@@ -404,7 +439,8 @@ export type Failure =
   | { kind: 'gate'; text: string }
 
 export function missionFailure(m: MissionView): Failure | null {
-  const crashed = m.agents.filter((a) => a.exitKind === 'crashed' && !a.dismissed).at(-1)
+  // A crashed QA session only ends its run (error); it is not a mission failure.
+  const crashed = m.agents.filter((a) => a.exitKind === 'crashed' && !a.dismissed && a.role !== 'qa').at(-1)
   if (crashed) return { kind: 'crash', agent: crashed, text: `${crashed.name} crashed${crashed.exitCode != null ? ` (exit ${crashed.exitCode})` : ''}: its session ended unexpectedly` }
   const conflict = m.agents.find((a) => a.merge === 'conflict' && a.status !== 'exited') ?? m.agents.find((a) => a.merge === 'conflict')
   if (conflict) return { kind: 'conflict', agent: conflict, text: `${conflict.name} conflicts with merged work${conflict.conflictFiles.length ? ` in ${conflict.conflictFiles.length} file${conflict.conflictFiles.length === 1 ? '' : 's'}` : ''}` }
