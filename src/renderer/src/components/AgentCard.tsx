@@ -86,6 +86,7 @@ export function AgentCard({ a, missionId, selected, onSelect, onDismiss }: {
       <div className="flex min-w-0 items-center gap-2">
         <StatusDot status={a.status} crashed={crashed} />
         <span className={cn('min-w-0 truncate text-base font-medium', a.status === 'idle' || a.status === 'starting' ? 'text-muted-foreground' : 'text-foreground')} title={a.name}>{a.name}</span>
+        {a.role === 'qa' && <span className="shrink-0 rounded-sm bg-waiting/12 px-1 text-[10px] leading-4 font-semibold text-waiting ring-1 ring-inset ring-waiting/25" data-testid="qa-label" title="QA session: tests the mission's work">QA</span>}
         <span className={cn('ml-auto min-w-[4.5rem] shrink-0 text-right text-xs tabular-nums', crashed ? 'font-medium text-destructive' : labelClass[a.status])} title={crashed ? `Its process exited with code ${a.exitCode}` : undefined}>{crashed ? 'crashed' : statusLabel[a.status]}</span>
         {onDismiss && (
           <button

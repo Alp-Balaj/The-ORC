@@ -12,7 +12,7 @@ export function missionReady(m: MissionView): boolean {
   const coord = m.agents.find((a) => a.role === 'coordinator')
   if (!coord || coord.status !== 'idle' || coord.inTurn) return false
   const workers = m.agents.filter((a) => a.role !== 'coordinator' && a.status !== 'exited' && !a.dismissed)
-  if (workers.some((a) => a.role === 'merger' || (a.merge !== 'merged' && a.merge !== 'nothing'))) return false
+  if (workers.some((a) => a.role === 'merger' || (a.role !== 'qa' && (a.merge !== 'merged' && a.merge !== 'nothing')))) return false
   if (m.agents.some((a) => a.inTurn && a.status !== 'exited')) return false
   if (m.gate?.running || m.verifier?.status === 'running') return false
   if (m.review?.status === 'pending') return false

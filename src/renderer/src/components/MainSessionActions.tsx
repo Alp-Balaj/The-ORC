@@ -5,6 +5,7 @@ import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { dialogPanel } from './ui/dialog'
 import { OrcBranch } from './MissionScreens'
+import { useQaSkipConfirm } from './QaControls'
 
 type Result = { ok: boolean; message: string; files?: string[] }
 
@@ -34,6 +35,7 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
   const [appError, setAppError] = useState<string | null>(null)
   const orcRunning = appRun?.status === 'running' && appRun.missionId === `orc:${repo}`
   const [result, setResult] = useState<(Result & { kind: 'integrate' | 'merge' }) | null>(null)
+  const qaSkip = useQaSkipConfirm(repo)
 
   useEffect(() => {
     let live = true
@@ -158,11 +160,12 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
             <p className="border-t px-4 py-3 text-[12.5px] text-muted-foreground">Brings the ORC branch into your checkout of {mainBranch}. Ends the integrated missions and removes their worktrees.</p>
             <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
               <Button variant="outline" size="sm" onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button size="sm" autoFocus data-testid="main-merge-confirm-ok" onClick={() => void merge()}>Merge to {mainBranch}</Button>
+              <Button size="sm" autoFocus data-testid="main-merge-confirm-ok" onClick={() => { setConfirm(false); qaSkip.guard(() => void merge()) }}>Merge to {mainBranch}</Button>
             </div>
           </div>
         </div>
       )}
+      {qaSkip.dialog}
     </div>
   )
 }

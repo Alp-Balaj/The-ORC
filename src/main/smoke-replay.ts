@@ -2,7 +2,7 @@ import { clipboard, type BrowserWindow } from 'electron'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MissionView } from '../shared/types.ts'
+import type { MissionView, QaRunView } from '../shared/types.ts'
 import type { Missions } from './missions.ts'
 import { bashPath } from './mission-git.ts'
 
@@ -188,6 +188,35 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await toggleMenu(); await sleep(200)
   await shot('header-paused-menu-open')
   await viaMenu('resume-mission'); await sleep(400)
+  // QA runs on m1: one running (header shows "QA running…"), then a passed and a failed run with findings.
+  const setQa = (id: string, runs: QaRunView[]): void => {
+    ;(missions as unknown as { missions: Map<string, { qaRuns: QaRunView[] }> }).missions.get(id)!.qaRuns = runs
+    ;(missions as unknown as { emit(): void }).emit()
+  }
+  const qaRun = (n: number, state: QaRunView['state'], findings: QaRunView['findings'], summary: string | null): QaRunView => ({
+    id: `qa-${n}`, startedAt: Date.now() - (5 - n) * 60_000, endedAt: state === 'running' ? null : Date.now() - (4 - n) * 60_000, state,
+    trigger: n === 1 ? 'coordinator' : 'button', commit: `${n}f3c2a9e8b7d6c5f4e3d2c1b0a9f8e7d6c5b4a39`, focus: n === 2 ? 'the follow button on profile pages' : null,
+    sessionName: `${view(m1).name}/qa-${n}`, findings, summary
+  })
+  setQa(m1, [qaRun(1, 'running', [], null)])
+  await sleep(400)
+  check('header shows Run QA disabled while QA runs', await js<boolean>(`!!document.querySelector('[data-testid=qa-run][disabled]')`))
+  await shot('qa-header-running')
+  setQa(m1, [
+    qaRun(1, 'passed', [{ severity: 'low', title: 'Empty state copy is generic', detail: 'The feed shows "No items" with no hint on how to follow someone.' }], 'The feed loads, paginates and refreshes. One cosmetic note.'),
+    qaRun(2, 'failed', [
+      { severity: 'high', title: 'Follow button does nothing on private profiles', detail: 'Clicking Follow on a private profile shows no request and no error. The network call returns 403 and the UI ignores it.' },
+      { severity: 'medium', title: 'Unfollow count lags by one', detail: 'After unfollowing, the follower count updates only on the next refresh.' },
+      { severity: 'low', title: 'Button label wraps at narrow widths', detail: 'Below 360px the label "Following" wraps onto two lines.' }
+    ], 'Follow works on public profiles but fails silently on private ones; two smaller issues.')
+  ])
+  await sleep(400)
+  await js(`document.querySelector('[data-testid=qa-badge] button')?.click()`)
+  await sleep(300)
+  check('the QA badge expands to its findings', (await js<number>(`document.querySelectorAll('[data-testid=qa-findings] li').length`)) === 3)
+  await shot('qa-header-badge-expanded')
+  await js(`document.querySelector('[data-testid=qa-badge] button')?.click()`)
+  await sleep(200)
   // Queue fixture: three queued tasks in the sandbox space; space-b keeps an empty queue.
   for (const t of ['Add a dark mode toggle to settings', 'Write the onboarding copy for the first-run screen and keep it short enough to fit', 'Fix the flaky upload retry']) await js(`window.orc.queueAdd(${JSON.stringify(c.sandbox)}, ${JSON.stringify(t)}, '')`)
   await sleep(600)
@@ -490,9 +519,20 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   // A successful merge clears the mission out, so its merge screen (and result text) goes with it.
   // Click again until something happens: a click landing mid re-render can be lost.
   const m3Gone = (): boolean => !missions.views().some((v) => v.id === m3)
+  // m3 has no passed QA run, so Merge to main asks "Are you sure you want to skip QA?" first: No cancels, Yes merges.
+  const skipShown = (): Promise<boolean> => js<boolean>(`!!document.querySelector('[data-testid=qa-skip-dialog]')`)
+  await js(`document.querySelector('[data-testid=confirm-main-merge]:not([disabled])')?.click()`)
+  for (const end = Date.now() + 3000; Date.now() < end && !(await skipShown()); await sleep(150));
+  check('Merge to main asks before skipping QA', await skipShown())
+  await shot('qa-skip-dialog')
+  await js(`document.querySelector('[data-testid=qa-skip-no]')?.click()`)
+  await sleep(400)
+  check('No cancels the merge', !(await skipShown()) && !m3Gone())
   for (const end = Date.now() + 15_000; Date.now() < end && !m3Gone(); await sleep(1000)) {
     if (await js<boolean>(`!!document.querySelector('[data-testid=main-merge-result]')`)) break
-    await js(`document.querySelector('[data-testid=confirm-main-merge]:not([disabled])')?.click()`)
+    if (!(await skipShown())) await js(`document.querySelector('[data-testid=confirm-main-merge]:not([disabled])')?.click()`)
+    for (const end2 = Date.now() + 2000; Date.now() < end2 && !(await skipShown()) && !m3Gone(); await sleep(150));
+    await js(`document.querySelector('[data-testid=qa-skip-yes]')?.click()`)
   }
   for (const end = Date.now() + 10_000; Date.now() < end && !m3Gone(); await sleep(250));
   check('Merge to main brings the ORC branch into space-b main', existsSync(join(spaceB, 'doc.txt')))
@@ -611,6 +651,13 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await click('[data-testid=open-space-settings]')
   await sleep(800)
   await shot('polish-space-settings')
+  // Per-role models, opened: the QA row sits with the others.
+  await js(`[...document.querySelectorAll('[data-testid=models-toggle]')].pop()?.click()`)
+  await sleep(300)
+  check('model settings show a QA row', await js<boolean>(`!!document.querySelector('[data-testid=model-qa]')`))
+  await js(`document.querySelector('[data-testid=model-fields]')?.scrollIntoView({ block: 'center' })`)
+  await sleep(200)
+  await shot('qa-model-settings')
   await esc(); await sleep(400)
   await js(`window.dispatchEvent(new CustomEvent('orc:loop-setup', { detail: ${JSON.stringify(c.sandbox)} }))`)
   await sleep(800)
