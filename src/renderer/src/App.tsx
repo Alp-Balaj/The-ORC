@@ -25,6 +25,7 @@ import { OrcMark } from './components/OrcMark'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { HeaderOverflowMenu } from './components/HeaderOverflowMenu'
+import { QaBadge, QaRunButton, latestQa } from './components/QaControls'
 import { focusActiveTerminal, TerminalView } from './TerminalView'
 import { getMissionSort, sortMissions } from './lib/missionSort'
 import { emitShortcut,installGlobalShortcuts, onShortcut, withHint, type ShortcutId } from './lib/shortcuts'
@@ -600,6 +601,12 @@ export function App(): React.JSX.Element {
                 <Button size="xs" variant="ghost-destructive" data-testid="remove-mission" title="Forget this mission. Its branches and worktrees stay in git." onClick={() => void window.orc.removeMission(mission.id).then(() => setMissionId(null))}>
                   Remove
                 </Button>
+              </div>
+            )}
+            {!mission.mergedToMain && (
+              <div className="flex shrink-0 items-center gap-1.5" data-testid="header-qa">
+                <QaRunButton mission={mission} />
+                <QaBadge run={latestQa(mission)} />
               </div>
             )}
             {mission.paused && <Badge variant="needs-you" className="shrink-0" data-testid="paused-badge">paused</Badge>}

@@ -68,7 +68,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
     onMouseLeave: (): void => { clearTimeout(timer.current); setRect(null) }
   }
   const card = rect && !far ? <NodeHoverCard agent={a} rect={rect} parent={data.parent} lastLine={data.lastLine} /> : null
-  const roleWord = a.role === 'coordinator' ? 'coordinator' : a.role === 'worker' ? 'worker' : 'merge agent'
+  const roleWord = a.role === 'coordinator' ? 'coordinator' : a.role === 'worker' ? 'worker' : a.role === 'qa' ? 'QA session' : 'merge agent'
   const crashed = a.exitKind === 'crashed'
   const human: HumanStatus = agentHumanStatus(a)
   const state = human.label
@@ -108,6 +108,7 @@ function AgentNode({ data }: NodeProps<Node<AgentNodeData>>): React.JSX.Element 
           ? <StatusGlyph status={a.status} crashed={crashed} className="size-3.5" />
           : <StatusDot status={a.status} crashed={crashed} />}
         <span title={a.name} className={cn('min-w-0 truncate font-medium', far ? 'text-[17px]' : 'text-[12px]')}>{far ? middle(data.label, FarCardChars) : middle(data.label, CardChars)}</span>
+        {a.role === 'qa' && <span className={cn('ml-auto shrink-0 rounded-sm bg-waiting/12 px-1 font-semibold text-waiting ring-1 ring-inset ring-waiting/25', far ? 'text-[13px]' : 'text-[10px] leading-4')} data-testid="qa-label" title="QA session: tests the mission's work">QA</span>}
         {a.role === 'coordinator' && integrated && <IntegratedBadge state={integrated} className="ml-auto" />}
         {a.role === 'coordinator' && <Crown aria-label="coordinator" className={cn(integrated ? '' : 'ml-auto', 'shrink-0 text-muted-foreground', far ? 'size-4' : 'size-3')} />}
         {data.fold && !far && (
