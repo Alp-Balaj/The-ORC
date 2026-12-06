@@ -51,10 +51,10 @@ const gx = (keys: string): Binding => ({ keys, scope: 'global', notInTerminal: t
 
 export const SHORTCUTS: Shortcut[] = [
   // Ctrl on macOS too: Cmd+Tab is the OS app switcher.
-  { id: 'nextMission', label: 'Next session in this space (main session, then its missions)', group: 'Missions', bindings: [gx('Ctrl+Tab'), g('Ctrl+PageDown')] },
-  { id: 'prevMission', label: 'Previous session in this space', group: 'Missions', bindings: [gx('Ctrl+Shift+Tab'), g('Ctrl+PageUp')] },
-  { id: 'nextSpace', label: 'Next space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowDown')] },
-  { id: 'prevSpace', label: 'Previous space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowUp')] },
+  { id: 'nextMission', label: 'Next session in this space (main session, then its missions)', group: 'Missions', bindings: [gx('Ctrl+Tab'), g('Ctrl+ArrowDown')] },
+  { id: 'prevMission', label: 'Previous session in this space', group: 'Missions', bindings: [gx('Ctrl+Shift+Tab'), g('Ctrl+ArrowUp')] },
+  { id: 'nextSpace', label: 'Next repo (space; opens its main session)', group: 'Missions', bindings: [g('Ctrl+Shift+ArrowDown')] },
+  { id: 'prevSpace', label: 'Previous repo (space; opens its main session)', group: 'Missions', bindings: [g('Ctrl+Shift+ArrowUp')] },
   { id: 'missionN', label: 'Jump to mission 1–9 (9 is the last)', group: 'Missions', bindings: [g('Mod+Digit')] },
   { id: 'newMission', label: 'New mission', group: 'Missions', bindings: [g('Mod+Shift+N'), a('Mod+N')] },
   { id: 'integrate', label: 'Integrate this mission (open the Integrate screen)', group: 'Missions', bindings: [g('Mod+Shift+G')] },
@@ -72,7 +72,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'termNewline', label: 'In the terminal: new line in the prompt', group: 'General', bindings: [g('Shift+Enter')], displayOnly: true },
   { id: 'termDeleteWord', label: 'In the terminal: delete previous word (Ctrl+W too)', group: 'General', bindings: [g('Ctrl+Backspace')], displayOnly: true },
   { id: 'termDeleteNext', label: 'In the terminal: delete next word', group: 'General', bindings: [g('Ctrl+Delete')], displayOnly: true },
-  { id: 'termPassThrough', label: 'In the terminal: Ctrl+Tab and Ctrl+W go to the session, so switch sessions with Ctrl+PageUp / PageDown', group: 'General', bindings: [g('Ctrl+Tab')], displayOnly: true },
+  { id: 'termPassThrough', label: 'In the terminal: Ctrl+Tab and Ctrl+W go to the session, so switch sessions with Ctrl+Up / Down', group: 'General', bindings: [g('Ctrl+Tab')], displayOnly: true },
   { id: 'toggleSidebar', label: 'Toggle sidebar', group: 'View', bindings: [a('Mod+B'), g('Mod+Shift+B')] },
   { id: 'toggleTheme', label: 'Cycle theme (light, dark, system)', group: 'View', bindings: [g('Mod+Shift+L')] }
 ]
