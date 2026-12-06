@@ -120,7 +120,7 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
           if (!/[\\/]|\.[A-Za-z0-9]+$/.test(raw) || raw.length < 2) continue
           const suffix = (m[2] ? `:${m[2]}` : '') + (m[3] ? `:${m[3]}` : '')
           found.push({ raw, line: m[2] ? +m[2] : null, col: m[3] ? +m[3] : null, start: m.index, len: raw.length + suffix.length })
-          if (found.length >= 12) break
+          if (found.length >= 4) break
         }
         if (!found.length) return callback(undefined)
         void Promise.all(found.map((f) => window.orc.pathLink(id, f.raw, f.line, f.col, false).catch(() => false))).then((ok) => {
