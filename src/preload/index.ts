@@ -147,6 +147,7 @@ const api = {
   onNotifySelect: (cb: (missionId: string, terminalId: string) => void) => listen<[string, string]>('notify:select', cb),
   setIconAccent: (hex: string): void => ipcRenderer.send('icon:set-accent', hex),
   setNativeTheme: (pref: 'light' | 'dark' | 'system'): void => ipcRenderer.send('theme:set-native', pref),
+  pathLink: (id: string, path: string, line: number | null, col: number | null, open: boolean): Promise<boolean> => ipcRenderer.invoke('terminal:path-link', id, path, line, col, open),
   write: (id: string, data: string): void => ipcRenderer.send('terminal:write', id, data),
   resize: (id: string, cols: number, rows: number): void =>
     ipcRenderer.send('terminal:resize', id, cols, rows),
