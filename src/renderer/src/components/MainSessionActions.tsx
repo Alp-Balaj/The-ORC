@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ChevronDown, GitMerge, Loader2, MonitorPlay, Square } from 'lucide-react'
-import type { AppRunView, MissionView } from '../../../shared/types'
+import type { AppRunView, MissionView, VerifierBlockView } from '../../../shared/types'
+import type { VerifierOverride } from '../../../shared/read-only'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
 import { dialogPanel } from './ui/dialog'
 import { OrcBranch } from './MissionScreens'
 import { useQaSkipConfirm } from './QaControls'
+import { blockingOf, useOverrideVerifier, VerifierBlockNote } from './OverrideVerifierDialog'
 
-type Result = { ok: boolean; message: string; files?: string[] }
+type Result = { ok: boolean; message: string; files?: string[]; verifierBlock?: VerifierBlockView; verifierBlocks?: VerifierBlockView[] }
 
 /** Ready to integrate: gate passed, Verifier done, and not yet on the ORC branch at its current commit. */
 export function readyToIntegrate(m: MissionView): boolean {
@@ -36,6 +38,10 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
   const orcRunning = appRun?.status === 'running' && appRun.missionId === `orc:${repo}`
   const [result, setResult] = useState<(Result & { kind: 'integrate' | 'merge' }) | null>(null)
   const qaSkip = useQaSkipConfirm(repo)
+  const override = useOverrideVerifier()
+  const clear = ready.filter((m) => !m.verifierBlock?.blocking)
+  const mergeBlocks = blockingOf(inRepo.filter((m) => !m.mergedToMain && m.integrated?.integrationCommit === m.integrationCommit).map((m) => m.verifierBlock))
+  const resultBlocks = result && !result.ok ? blockingOf(result.verifierBlock, result.verifierBlocks) : []
 
   useEffect(() => {
     let live = true
@@ -56,21 +62,21 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
       .finally(() => setAppBusy(false))
   }
   const runTitle = !orcExists ? `No ${OrcBranch} branch yet: integrate a mission first.` : !hasRunCommand ? 'No run command set. Open Space settings (the gear beside this repo in the sidebar) and enter one under Run command.' : `Runs the app from ${OrcBranch} in a separate copy with its own data folder`
-  const integrate = async (list: MissionView[]): Promise<void> => {
+  const integrate = async (list: MissionView[], o?: VerifierOverride): Promise<void> => {
     setBusy(list.length === 1 ? list[0].id : 'all')
     setResult(null)
     for (const m of list) {
-      const r = await window.orc.integrate(m.id)
+      const r = await window.orc.integrate(m.id, list.length === 1 ? o : undefined)
       if (!r.ok) { setResult({ ...r, kind: 'integrate', message: `${m.name}: ${r.message}` }); break }
       setResult({ ...r, kind: 'integrate', message: `Integrated ${list.length === 1 ? m.name : `${list.indexOf(m) + 1} of ${list.length}`} into ${OrcBranch}.` })
     }
     setBusy(null)
   }
-  const merge = async (): Promise<void> => {
+  const merge = async (o?: VerifierOverride): Promise<void> => {
     setConfirm(false)
     setMerging(true)
     setResult(null)
-    const r = await window.orc.mergeToMain(repo)
+    const r = await window.orc.mergeToMain(repo, o)
     setMerging(false)
     if (r.ok) onMerged(r.cleared ?? 0, r.message, mainBranch)
     else setResult({ ...r, kind: 'merge' })
@@ -99,13 +105,18 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
                   {ready.map((m) => (
                     <li key={m.id} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent">
                       <span className="min-w-0 flex-1 truncate" title={m.name}>{m.name}</span>
-                      <Button size="xs" variant="outline" disabled={working} data-testid="integrate-one" onClick={() => { setOpen(false); void integrate([m]) }}>Integrate</Button>
+                      {m.verifierBlock?.blocking ? (
+                        <Button size="xs" variant="destructive" disabled={working} data-testid="override-verifier" title={`Blocked by Verifier: ${m.verifierBlock.verdict}${m.verifierBlock.problems.length ? `\n${m.verifierBlock.problems.join('\n')}` : ''}`}
+                          onClick={() => { setOpen(false); override.request([m.verifierBlock!], 'integrate', (o) => integrate([m], o)) }}>Override Verifier</Button>
+                      ) : (
+                        <Button size="xs" variant="outline" disabled={working} data-testid="integrate-one" onClick={() => { setOpen(false); void integrate([m]) }}>Integrate</Button>
+                      )}
                     </li>
                   ))}
                 </ul>
               )}
-              {ready.length > 1 && (
-                <Button size="sm" className="mt-2 w-full" disabled={working} data-testid="integrate-all" onClick={() => { setOpen(false); void integrate(ready) }}>Integrate all ({ready.length})</Button>
+              {clear.length > 1 && (
+                <Button size="sm" className="mt-2 w-full" disabled={working} data-testid="integrate-all" onClick={() => { setOpen(false); void integrate(clear) }}>Integrate all ({clear.length})</Button>
               )}
               {conflicted.length > 0 && (
                 <p className="mt-2 border-t px-1.5 pt-2 text-xs text-destructive" title={conflicted.map((m) => m.integrateError!.message).join('\n')}>
@@ -143,7 +154,16 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
             <>
               <span className={cn('flex items-start gap-2 break-words', result.ok ? 'text-working' : 'text-destructive')}>{!result.ok && <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />}{result.message}</span>
               {!!result.files?.length && <span className="font-mono break-all text-muted-foreground">{result.files.join(', ')}</span>}
-              {!result.ok && result.kind === 'merge' && (
+              {resultBlocks.length > 0 && (
+                <VerifierBlockNote blocks={resultBlocks} onOverride={() => {
+                  const blocks = resultBlocks
+                  const m = result.kind === 'integrate' ? inRepo.find((x) => x.id === blocks[0].missionId) : undefined
+                  setResult(null)
+                  if (m) override.request(blocks, 'integrate', (o) => integrate([m], o))
+                  else qaSkip.guard(() => override.request(blocks, `merge to ${mainBranch}`, merge))
+                }} />
+              )}
+              {!result.ok && result.kind === 'merge' && resultBlocks.length === 0 && (
                 <Button size="xs" variant="outline" disabled={updating} data-testid="main-update-from-main" onClick={async () => { setUpdating(true); const r = await window.orc.updateFromMain(repo); setUpdating(false); setResult({ ...r, kind: 'merge' }) }}>
                   {updating ? <Loader2 className="animate-spin" /> : <GitMerge />} Update {OrcBranch} from {mainBranch}
                 </Button>
@@ -158,14 +178,20 @@ export function MainSessionActions({ repo, missions, appRun, hasRunCommand, onMe
           <div role="alertdialog" aria-modal="true" aria-label={`Merge to ${mainBranch}`} data-testid="main-merge-confirm" className={dialogPanel('sm')}>
             <div className="flex items-start gap-2.5 px-4 pt-3.5 pb-2"><GitMerge className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><h2 className="text-[14px] font-semibold">Merge {OrcBranch} into {mainBranch}?</h2></div>
             <p className="border-t px-4 py-3 text-[12.5px] text-muted-foreground">Brings the ORC branch into your checkout of {mainBranch}. Ends the integrated missions and removes their worktrees.</p>
+            {mergeBlocks.length > 0 && (
+              <div className="min-h-0 overflow-y-auto border-t px-4 py-3">
+                <VerifierBlockNote blocks={mergeBlocks} onOverride={() => { setConfirm(false); qaSkip.guard(() => override.request(mergeBlocks, `merge to ${mainBranch}`, merge)) }} />
+              </div>
+            )}
             <div className="flex items-center justify-end gap-2 border-t px-4 py-2.5">
               <Button variant="outline" size="sm" onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button size="sm" autoFocus data-testid="main-merge-confirm-ok" onClick={() => { setConfirm(false); qaSkip.guard(() => void merge()) }}>Merge to {mainBranch}</Button>
+              <Button size="sm" autoFocus={mergeBlocks.length === 0} disabled={mergeBlocks.length > 0} data-testid="main-merge-confirm-ok" onClick={() => { setConfirm(false); qaSkip.guard(() => void merge()) }}>Merge to {mainBranch}</Button>
             </div>
           </div>
         </div>
       )}
       {qaSkip.dialog}
+      {override.dialog}
     </div>
   )
 }
