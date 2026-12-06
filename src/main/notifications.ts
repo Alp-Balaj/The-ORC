@@ -98,6 +98,8 @@ export interface NotifierDeps {
   /** Brings the window forward and selects the mission/agent in it. */
   select: (missionId: string, terminalId: string) => void
   enabled: (repoPath: string) => boolean
+  /** Monogram of a repo ("TO"), prefixed to a single notification's title as "[TO] ". */
+  repoTag?: (repoPath: string) => string | null
 }
 
 const CoalesceMs = 600
@@ -109,6 +111,7 @@ export class Notifier {
   private selected: { missionId: string | null; terminalId: string | null } = { missionId: null, terminalId: null }
   private readonly deps: NotifierDeps
   private lastNeeds = 0
+  private readonly repoOf = new Map<string, string>()
 
   constructor(deps: NotifierDeps) {
     this.deps = deps
@@ -125,6 +128,7 @@ export class Notifier {
   }
 
   onMissions(missions: MissionView[]): void {
+    for (const m of missions) this.repoOf.set(m.id, m.repoPath)
     const { next, notices } = diffViews(this.prev, missions, this.deps.enabled)
     this.prev = next
     const needs = needsYouCount(missions, this.deps.enabled)
@@ -152,7 +156,8 @@ export class Notifier {
     const top = batch[0]
     const urgent = top.kind === 'needs-you'
     if (batch.length === 1) {
-      this.deps.show({ title: top.title, body: top.body, urgent }, () => this.deps.select(top.missionId, top.terminalId))
+      const tag = this.deps.repoTag?.(this.repoOf.get(top.missionId) ?? '')
+      this.deps.show({ title: tag ? `[${tag}] ${top.title}` : top.title, body: top.body, urgent }, () => this.deps.select(top.missionId, top.terminalId))
     } else {
       const lines = batch.slice(0, 3).map((n) => n.body.split('\n')[0])
       if (batch.length > 3) lines.push(`and ${batch.length - 3} more`)

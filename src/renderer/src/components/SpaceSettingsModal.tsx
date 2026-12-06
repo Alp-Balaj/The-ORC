@@ -4,6 +4,8 @@ import { Settings2, X } from 'lucide-react'
 import type { SpaceView } from '../../../shared/types'
 import { AutopilotToggle } from './AutopilotToggle'
 import { fromDraft, ModelFields, toDraft } from './ModelFields'
+import { cleanInitials, isRepoColor, type RepoColor } from '../../../shared/repo-identity'
+import { RepoColorPicker, RepoMonogram, useIdentity } from './RepoIdentity'
 import { Button } from './ui/button'
 import { Field, FormSection as Section } from './ui/field'
 import { Input } from './ui/input'
@@ -33,6 +35,9 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
   const [models, setModels] = useState(toDraft(space.models))
   const [notify, setNotify] = useState(space.notifications)
   const [autoInt, setAutoInt] = useState(space.autoIntegrate)
+  const identity = useIdentity(space.root)
+  const [color, setColor] = useState<RepoColor | null>(isRepoColor(space.colorOverride) ? space.colorOverride : null)
+  const [initials, setInitials] = useState(space.initialsOverride ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -113,6 +118,8 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
         notifications: notify,
         autoIntegrate: autoInt,
         briefPreamble: preamble,
+        colorOverride: color,
+        initialsOverride: cleanInitials(initials),
         idleStopMinutes: Number(idleStop)
       })
       onClose()
@@ -164,6 +171,22 @@ export function SpaceSettingsModal({ space, onClose, onRerunOnboarding }: { spac
                   <textarea id="ss-preamble" rows={4} maxLength={1000} value={preamble} onChange={(e) => setPreamble(e.target.value)} className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="brief-preamble" />
                   <div className="text-right text-xs text-muted-foreground">{preamble.length}/1000</div>
                 </Field>
+              </Section>
+
+              <Section title="Identity" description="How this repo shows up: a color on its terminals and session rows, and a monogram in the sidebar and notifications. Chosen automatically unless you change it.">
+                {identity && (
+                  <div className="flex items-center gap-3" data-testid="repo-identity-editor">
+                    <RepoMonogram identity={{ ...identity, color: color ?? identity.color, initials: cleanInitials(initials) ?? identity.initials }} className="size-9 rounded-lg text-sm" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <RepoColorPicker value={color} auto={identity.color} onChange={setColor} />
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="ss-initials" className="text-xs font-medium text-foreground">Initials</label>
+                        <Input id="ss-initials" className="h-7 w-16 text-center font-semibold uppercase" maxLength={2} value={initials} placeholder={identity.initials} onChange={(e) => setInitials(cleanInitials(e.target.value) ?? '')} data-testid="repo-initials" />
+                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" disabled={color === null && initials === ''} onClick={() => { setColor(null); setInitials('') }} data-testid="repo-identity-reset">Reset to auto</Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </Section>
 
               <Section title="Agents & queue" description="Limits that keep usage and machine load in check.">

@@ -14,6 +14,7 @@ import { StatusPill } from './StatusPill'
 import { LOOP_SETUP_EVENT, LoopSetupDialog } from './LoopSetupDialog'
 import { OnboardingDialog } from './OnboardingDialog'
 import { SPACE_SETTINGS_EVENT, SpaceSettingsModal } from './SpaceSettingsModal'
+import { RepoDot, RepoMonogram, useIdentity } from './RepoIdentity'
 import { Button } from './ui/button'
 import { Input, NativeSelect } from './ui/input'
 import { fromDraft, ModelFields, toDraft } from './ModelFields'
@@ -55,6 +56,12 @@ function SpacePush({ root, refreshKey }: { root: string; refreshKey: string }): 
       <Upload className="size-3.5" />{busy ? '…' : target.ahead}
     </Button>
   )
+}
+
+/** The repo's monogram on its color; a plain folder icon for a repo with no identity yet. */
+function SpaceMark({ root }: { root: string }): React.JSX.Element {
+  const id = useIdentity(root)
+  return id ? <RepoMonogram identity={id} /> : <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
 function NewMissionForm({ space, spaceView, onStarted, onCancel }: {
@@ -302,7 +309,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                   title={root}
                   data-testid="space-select"
                 >
-                  <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
+                  <SpaceMark root={root} />
                   <span className="min-w-0 truncate font-medium">{name}</span>
                   {ms.length > 0 && <span className="shrink-0 text-[11px] tabular-nums text-faint">{ms.length}</span>}
                   {!open && spaceTier && spaceTier !== 'done' && <span className={cn('size-1.5 shrink-0 rounded-full', tierBg[spaceTier], tierGlow[spaceTier])} title="Something in this space needs a look" data-testid="space-marker" />}
@@ -388,6 +395,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                         active && 'bg-selected text-foreground hover:bg-selected'
                       )}
                     >
+                      <RepoDot root={root} />
                       <span className="flex w-3.5 shrink-0 items-center justify-center">
                         {att.tier === 'error' || att.tier === 'needs' ? (
                           <span className={cn('size-2 rounded-full', tierBg[att.tier], tierGlow[att.tier])} />

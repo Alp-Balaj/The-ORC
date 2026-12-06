@@ -311,6 +311,10 @@ export interface SpaceView {
   autoIntegrate: boolean
   /** Free text prepended to the coordinator's prompt and every worker brief in this space. */
   briefPreamble: string
+  /** Repo color id the user chose (see shared/repo-identity.ts). Null: derived automatically. */
+  colorOverride: string | null
+  /** Repo monogram the user chose (1-2 chars). Null: derived from the repo name. */
+  initialsOverride: string | null
   /** A gate command guessed from the repo (e.g. "pnpm typecheck"), shown when gateCommand is null. */
   suggestedGate: string | null
   /** Onboarding finished for this repo (epoch ms), or null: The ORC has not enrolled it yet.
