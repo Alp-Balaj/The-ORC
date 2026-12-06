@@ -334,6 +334,7 @@ export function App(): React.JSX.Element {
   const integrateReady = !!mission && ready && !mission.mergedToMain && !(mission.integrated && isOnOrc(mission))
   const roots = [...spaces.map((s) => s.root), ...missions.map((m) => m.repoPath)].filter((r, i, a) => a.indexOf(r) === i)
   const identities = useIdentities(spaces, roots)
+  const mainIdentity = mainRoot ? identities.get(mainRoot) ?? null : null
   // A repo disconnected while its dashboard or main session was open: fall back to the next repo (or the empty state).
   useEffect(() => {
     if (dashRoot && !roots.includes(dashRoot)) setDashRoot(null)
@@ -759,14 +760,16 @@ export function App(): React.JSX.Element {
           <MergedScreen repo={merged.repo} branch={merged.branch} message={merged.message} onDone={() => { setMerged(null); setView('terminal') }} />
         ) : mainSelected ? (
           main && main.status !== 'off' ? (
-            <>
+            <div className="relative flex min-h-0 flex-1 flex-col" style={mainIdentity ? repoVars(mainIdentity.color) : undefined} data-testid="session-pane" data-repo-color={mainIdentity?.color}>
+              {mainIdentity && <span className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[3px] bg-[var(--repo)]" data-testid="repo-strip" />}
               <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent="main-session">
                 <TerminalSquare className="size-3.5 shrink-0" />
+                {mainIdentity && <RepoBadge identity={mainIdentity} />}
                 <span className="shrink-0 font-medium text-foreground">{main.sessionName}</span>
                 <span className="min-w-0 truncate text-xs text-faint" title={main.activity || undefined}>{main.activity || (mainRunning ? '' : 'Ended. Start begins a new conversation.')}</span>
               </div>
               <TerminalView key={main.terminalId} id={main.terminalId} />
-            </>
+            </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-testid="main-empty">
               <div className="text-sm font-medium">Main session</div>
