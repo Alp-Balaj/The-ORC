@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Check, Download, Keyboard, Loader2, MonitorUp, Settings2, SlidersHorizontal, UserRound } from 'lucide-react'
+import { Check, Download, SquareTerminal, Keyboard, Loader2, MonitorUp, Settings2, SlidersHorizontal, UserRound } from 'lucide-react'
 import { ModelRoles, type MainToolSettings, type MissionView } from '../../../shared/types'
 import { cn, formatTokens } from '../lib/utils'
 import { withHint } from '../lib/shortcuts'
@@ -9,6 +9,8 @@ import { BackgroundPicker } from './BackgroundPicker'
 import { openSpaceSettings } from './SpaceSettingsModal'
 import { PlanUsageHeader } from './PlanUsageHeader'
 import { ThemeToggle } from './ThemeToggle'
+import { TerminalAppearanceDialog } from './TerminalAppearanceDialog'
+import { focusActiveTerminal } from '../TerminalView'
 import { Button } from './ui/button'
 
 const modeLabel: Record<string, string> = {
@@ -40,6 +42,7 @@ function Row({ label, children, title, testId }: { label: string; children: Reac
 /** One muted header button that opens a popover with the per-mission config readouts and app-wide settings. */
 export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts, onRules }: { mission: MissionView | null; warnAt: number; onShortcuts: () => void; onAccounts: () => void; onRules: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [termOpen, setTermOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
   const [updating, setUpdating] = useState(false)
@@ -159,6 +162,7 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts, o
             <Row label="Theme"><ThemeToggle /></Row>
             <Row label="Background"><BackgroundPicker /></Row>
             <Row label="Accent"><AccentPicker /></Row>
+            <Row label="Terminal"><Button variant="outline" size="xs" data-testid="open-terminal-appearance" onClick={() => { setOpen(false); setTermOpen(true) }}><SquareTerminal /> Font &amp; colors…</Button></Row>
           </Section>
           <Section label="App">
             <Button variant="outline" size="sm" className="w-full justify-start text-sm" disabled={updating || updated === 'restarting'} title={canRestart ? 'Rebuilds the stable copy of main (scripts/orc-app.sh), then restarts the app into it.' : 'Rebuilds the stable copy of main (scripts/orc-app.sh). This copy is not the stable one, so it is not restarted.'} data-testid="update-app" onClick={() => void updateApp()}>
@@ -203,6 +207,7 @@ export function HeaderSettingsMenu({ mission, warnAt, onShortcuts, onAccounts, o
           </div>
         </div>
       )}
+      <TerminalAppearanceDialog open={termOpen} onClose={() => { setTermOpen(false); focusActiveTerminal() }} />
     </div>
   )
 }
