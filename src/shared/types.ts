@@ -320,6 +320,8 @@ export interface SpaceView {
   /** Onboarding finished for this repo (epoch ms), or null: The ORC has not enrolled it yet.
    *  Spaces saved before onboarding existed count as enrolled. */
   enrolledAt: number | null
+  /** Ctrl+Shift+Up/Down visits this space; inactive ones are dimmed in the sidebar and skipped. Default on. */
+  active: boolean
 }
 
 /** What onboarding found in a repo (read-only scan, `onboarding:scan`). */
