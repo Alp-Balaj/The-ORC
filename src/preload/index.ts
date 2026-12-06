@@ -5,7 +5,7 @@ import type { HistoryDetail, HistoryHit, HistoryList } from '../shared/history-t
 import type { ClaudeAccountView } from '../shared/claude-accounts-types.ts'
 import type { OverviewCommitDetail, OverviewLog } from '../shared/overview-types.ts'
 
-export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string }
+export type SpacePatch = { gateCommand?: string | null; maxLive?: number; recordsDir?: string | null; runCommand?: string | null; models?: Partial<RoleModels>; usageThreshold?: number; idleStopMinutes?: number; maxParallel?: number; notifications?: boolean; autoIntegrate?: boolean; briefPreamble?: string; colorOverride?: string | null; initialsOverride?: string | null }
 
 function listen<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const fn = (_e: unknown, ...args: unknown[]): void => cb(...(args as A))

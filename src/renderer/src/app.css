@@ -99,6 +99,36 @@
 
 /* Accent overrides: default (indigo) has no data-accent. Dark first, then light
    (higher specificity) with darker, AA-contrast values. */
+/* Repo identity colors (src/shared/repo-identity.ts). Dark: light hues with dark text; light: deep hues with white text. Text on each color is AA (>= 4.9:1). */
+:root {
+  --repo-ember: #f2784b; --repo-ember-fg: #0b0b0d;
+  --repo-amber: #e8b83a; --repo-amber-fg: #0b0b0d;
+  --repo-lime: #a3d447; --repo-lime-fg: #0b0b0d;
+  --repo-green: #3fc27f; --repo-green-fg: #0b0b0d;
+  --repo-teal: #2cc4b4; --repo-teal-fg: #0b0b0d;
+  --repo-cyan: #38bdf2; --repo-cyan-fg: #0b0b0d;
+  --repo-blue: #6aa5f7; --repo-blue-fg: #0b0b0d;
+  --repo-violet: #a98bf5; --repo-violet-fg: #0b0b0d;
+  --repo-orchid: #d68ae8; --repo-orchid-fg: #0b0b0d;
+  --repo-rose: #f0668c; --repo-rose-fg: #0b0b0d;
+  --repo-sand: #c9a77c; --repo-sand-fg: #0b0b0d;
+  --repo-slate: #8fa0b5; --repo-slate-fg: #0b0b0d;
+}
+:root[data-theme="light"] {
+  --repo-ember: #c2410c; --repo-ember-fg: #ffffff;
+  --repo-amber: #a16207; --repo-amber-fg: #ffffff;
+  --repo-lime: #4d7c0f; --repo-lime-fg: #ffffff;
+  --repo-green: #15803d; --repo-green-fg: #ffffff;
+  --repo-teal: #0f766e; --repo-teal-fg: #ffffff;
+  --repo-cyan: #0369a1; --repo-cyan-fg: #ffffff;
+  --repo-blue: #1d4ed8; --repo-blue-fg: #ffffff;
+  --repo-violet: #6d28d9; --repo-violet-fg: #ffffff;
+  --repo-orchid: #a21caf; --repo-orchid-fg: #ffffff;
+  --repo-rose: #be123c; --repo-rose-fg: #ffffff;
+  --repo-sand: #7c5e3c; --repo-sand-fg: #ffffff;
+  --repo-slate: #475569; --repo-slate-fg: #ffffff;
+}
+
 :root[data-accent="blue"] { --color-primary: #3d7bf0; --color-ring: #6a9bf7; --color-primary-foreground: #ffffff; }
 :root[data-theme="light"][data-accent="blue"] { --color-primary: #2563eb; --color-ring: #3b72ee; --color-primary-foreground: #ffffff; }
 :root[data-accent="violet"] { --color-primary: #8b5cf6; --color-ring: #a78bfa; --color-primary-foreground: #ffffff; }

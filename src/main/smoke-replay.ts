@@ -693,5 +693,62 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
   await sleep(900)
   await shot('polish-ended-coordinator')
+
+  // Repo identity: five repos (similar names, a long one), then a coordinator pane, the main session, the settings editor, light and dark.
+  const mkRepo = (name: string): string => {
+    const dir = join(c.sandbox, '.orc', name)
+    if (!existsSync(join(dir, '.git'))) {
+      mkdirSync(dir, { recursive: true })
+      execFileSync('git', ['init', '-q', '-b', 'main', dir])
+      execFileSync('git', ['-C', dir, '-c', 'user.name=orc', '-c', 'user.email=orc@localhost', 'commit', '-q', '--allow-empty', '-m', name])
+    }
+    return dir
+  }
+  const idRepos = ['The-ORC', 'The-ORB', 'a-very-long-repository-name-that-keeps-going-and-going-and-going'].map(mkRepo)
+  const idMissions: string[] = []
+  for (const [i, r] of idRepos.entries()) {
+    await js(`window.orc.addSpace(${JSON.stringify(r)})`)
+    idMissions.push(await start(r, `identity-${i}-${stamp}`, 'none'))
+  }
+  for (const id of idMissions) { hook(id, 'coordinator', { hook_event_name: 'SessionStart' }); hook(id, 'coordinator', { hook_event_name: 'UserPromptSubmit', prompt: 'go' }); hook(id, 'coordinator', { hook_event_name: 'Stop' }) }
+  await sleep(1500)
+  await openMission(idMissions[0])
+  await sleep(800)
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
+  await sleep(1000)
+  check('coordinator pane has the repo strip and badge', (await count('[data-testid=repo-strip]')) === 1 && (await count('[data-testid=terminal-head] [data-testid=repo-badge]')) === 1)
+  check('window title names the repo', /^(\(\d+\) )?The-ORC — .*· The ORC$/.test(await js<string>('document.title')), await js<string>('document.title'))
+  await shot('identity-dark-multi-repo')
+  await openMission(idMissions[2])
+  await sleep(800)
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
+  await sleep(900)
+  await shot('identity-dark-long-name')
+  await js(`document.documentElement.dataset.theme = 'light'`)
+  await sleep(600)
+  await shot('identity-light-long-name')
+  await openMission(idMissions[1])
+  await sleep(800)
+  await js(`document.querySelector('[data-testid=tree-node][data-agent=coordinator]')?.click()`)
+  await sleep(900)
+  await shot('identity-light-similar-name')
+  await js(`document.querySelector('[data-testid=space][data-space=The-ORB] [data-testid=main-session-entry] button')?.click()`)
+  await sleep(1000)
+  check('main session pane has no repo treatment', (await count('[data-testid=repo-strip]')) === 0 && (await count('[data-testid=repo-badge]')) === 0 && !/The-ORB/.test(await js<string>('document.title')))
+  await shot('identity-light-main-session')
+  await js(`document.querySelector('[data-testid=space][data-space=The-ORB] [data-testid=space-settings-button]')?.click()`)
+  await sleep(700)
+  await js(`document.querySelector('[data-testid=repo-identity-editor]')?.scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  await shot('identity-light-settings')
+  await esc(); await sleep(300)
+  await js(`document.documentElement.dataset.theme = 'dark'`)
+  await sleep(300)
+  await js(`document.querySelector('[data-testid=space][data-space=The-ORB] [data-testid=space-settings-button]')?.click()`)
+  await sleep(700)
+  await js(`document.querySelector('[data-testid=repo-identity-editor]')?.scrollIntoView({ block: 'center' })`)
+  await sleep(300)
+  await shot('identity-dark-settings')
+  await esc(); await sleep(300)
 }
 
