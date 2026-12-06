@@ -367,6 +367,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                         mainSelected && 'bg-selected hover:bg-selected'
                       )}
                     >
+                      <RepoDot root={root} />
                       <Compass className="size-4 shrink-0 text-primary" />
                       <span className="min-w-0 flex-1 truncate">Main session</span>
                       <span className="max-w-[45%] shrink truncate text-[11px] font-normal text-faint" data-testid="main-session-subtitle">{mainSubtitle}</span>

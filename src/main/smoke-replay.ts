@@ -734,7 +734,7 @@ export async function runReplay(c: ReplayCtx): Promise<void> {
   await shot('identity-light-similar-name')
   await js(`document.querySelector('[data-testid=space][data-space=The-ORB] [data-testid=main-session-entry] button')?.click()`)
   await sleep(1000)
-  check('main session pane has no repo treatment', (await count('[data-testid=repo-strip]')) === 0 && (await count('[data-testid=repo-badge]')) === 0 && !/The-ORB/.test(await js<string>('document.title')))
+  check('main session pane carries its space color strip and badge', (await count('[data-testid=repo-strip]')) === 1 && (await count('[data-testid=repo-badge]')) === 1 && !/The-ORB/.test(await js<string>('document.title')))
   await shot('identity-light-main-session')
   await js(`document.querySelector('[data-testid=space][data-space=The-ORB] [data-testid=space-settings-button]')?.click()`)
   await sleep(700)
