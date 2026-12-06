@@ -25,6 +25,10 @@ export type ShortcutId =
   | 'toggleTheme'
   | 'shortcuts'
   | 'close'
+  | 'termNewline'
+  | 'termDeleteWord'
+  | 'termDeleteNext'
+  | 'termPassThrough'
 export type ShortcutGroup = 'Missions' | 'Agents' | 'View' | 'General'
 export interface Binding {
   keys: string
@@ -64,6 +68,11 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'palette', label: 'Quick switcher', group: 'General', bindings: [a('Mod+K'), a('Mod+P'), g('Mod+Shift+P')] },
   { id: 'shortcuts', label: 'Keyboard shortcuts', group: 'General', bindings: [a('Mod+/'), a('Shift+?'), g('F1')] },
   { id: 'close', label: 'Close dialog / back to terminal', group: 'General', bindings: [g('Escape')], displayOnly: true },
+  // Handled in TerminalView's key handler (sent to the session, not app actions): listed for the help only.
+  { id: 'termNewline', label: 'In the terminal: new line in the prompt', group: 'General', bindings: [g('Shift+Enter')], displayOnly: true },
+  { id: 'termDeleteWord', label: 'In the terminal: delete previous word (Ctrl+W too)', group: 'General', bindings: [g('Ctrl+Backspace')], displayOnly: true },
+  { id: 'termDeleteNext', label: 'In the terminal: delete next word', group: 'General', bindings: [g('Ctrl+Delete')], displayOnly: true },
+  { id: 'termPassThrough', label: 'In the terminal: Ctrl+Tab and Ctrl+W go to the session, so switch sessions with Ctrl+PageUp / PageDown', group: 'General', bindings: [g('Ctrl+Tab')], displayOnly: true },
   { id: 'toggleSidebar', label: 'Toggle sidebar', group: 'View', bindings: [a('Mod+B'), g('Mod+Shift+B')] },
   { id: 'toggleTheme', label: 'Cycle theme (light, dark, system)', group: 'View', bindings: [g('Mod+Shift+L')] }
 ]
