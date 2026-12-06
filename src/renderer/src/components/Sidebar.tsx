@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUpDown, ChevronDown, CircleCheck, ChevronRight, Compass, FolderGit2, FolderPlus, MonitorPlay, Plus, Settings2, Upload, X } from 'lucide-react'
+import { ArrowUpDown, ChevronDown, CircleCheck, ChevronRight, Compass, Power, FolderGit2, FolderPlus, MonitorPlay, Plus, Settings2, Upload, X } from 'lucide-react'
 import { missionHumanStatus } from '../../../shared/comms'
 import { type AppRunView, type Gating, type MainSessionView, type MissionView, type PermissionMode, type PlanUsageView, type QueueView, type SpaceView } from '../../../shared/types'
 import { isMac, onShortcut, withHint } from '../lib/shortcuts'
@@ -286,7 +286,7 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
           const spaceTier = topTier(ms.map((m) => missionAttention(m).tier))
           const live = ms.filter((m) => m.state === 'running').flatMap((m) => m.agents).filter((a) => a.status !== 'done' && a.status !== 'exited').length
           return (
-            <div key={root} className="mb-1.5" data-testid="space" data-space={name}>
+            <div key={root} className={cn('mb-1.5', space?.active === false && 'opacity-50')} data-testid="space" data-space={name} data-active={space?.active !== false}>
               <div className={cn('group flex h-7 items-center gap-1 rounded-md px-1 transition-colors hover:bg-accent', dashRoot === root && 'bg-selected hover:bg-selected')}>
                 <button
                   type="button"
@@ -324,6 +324,11 @@ export function Sidebar({ spaces, missions, appRun, selectedMission, currentRoot
                 {space && space.enrolledAt === null && (
                   <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-[11px]" onClick={() => setOnboardFor({ root, rerun: false })} title="Enroll this repository as a space" data-testid="space-onboard">
                     Set up
+                  </Button>
+                )}
+                {space && (
+                  <Button size="icon" variant="ghost" className={cn('size-6 shrink-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100', !space.active && 'opacity-100')} title={space.active ? 'Active: Ctrl+Shift+Up/Down visits this space. Click to mark inactive' : 'Inactive: Ctrl+Shift+Up/Down skips this space. Click to mark active'} aria-pressed={space.active} aria-label={`${space.active ? 'Mark inactive' : 'Mark active'}: ${name}`} data-testid="space-active-toggle" onClick={() => void window.orc.updateSpace(root, { active: !space.active })}>
+                    <Power />
                   </Button>
                 )}
                 {space && (

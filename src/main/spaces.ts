@@ -61,6 +61,8 @@ interface Settings {
   initialsOverride: string | null
   /** Onboarding finished for this space (epoch ms), or null: not enrolled yet. */
   enrolledAt: number | null
+  /** Ctrl+Shift+Up/Down visits this space. Inactive spaces are dimmed and skipped. Default on. */
+  active: boolean
 }
 
 /** A saved enrolledAt: numbers and null are kept; anything else (no key: saved before
@@ -110,7 +112,8 @@ export class Spaces {
               autoIntegrate: o.autoIntegrate !== false,
               briefPreamble: typeof o.briefPreamble === 'string' ? o.briefPreamble.trim().slice(0, BriefPreambleMax) : '',
               colorOverride: isRepoColor(o.colorOverride) ? o.colorOverride : null,
-              initialsOverride: cleanInitials(o.initialsOverride)
+              initialsOverride: cleanInitials(o.initialsOverride),
+              active: o.active !== false
             })
           }
         }
@@ -127,7 +130,7 @@ export class Spaces {
   }
 
   private get(root: string): Settings {
-    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', colorOverride: null, initialsOverride: null, enrolledAt: null }
+    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', colorOverride: null, initialsOverride: null, enrolledAt: null, active: true }
   }
 
   /** suggestGate per root, read once. */
@@ -210,6 +213,7 @@ export class Spaces {
     next.briefPreamble = (typeof next.briefPreamble === 'string' ? next.briefPreamble : '').trim().slice(0, BriefPreambleMax)
     next.colorOverride = isRepoColor(next.colorOverride) ? next.colorOverride : null
     next.initialsOverride = cleanInitials(next.initialsOverride)
+    next.active = next.active !== false
     this.settings.set(root, next)
     this.save()
   }

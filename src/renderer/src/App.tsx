@@ -360,11 +360,18 @@ export function App(): React.JSX.Element {
     switch (id) {
       case 'nextSpace':
       case 'prevSpace': {
-        if (roots.length === 0) return
+        // Inactive spaces are skipped; roots with no SpaceView (only a mission) count as active.
+        const isActive = (r: string): boolean => spaces.find((s) => s.root === r)?.active !== false
+        const n = roots.length
         const cur = currentRoot ? roots.indexOf(currentRoot) : -1
         const step = id === 'nextSpace' ? 1 : -1
-        selectMain(roots[cur < 0 ? 0 : (cur + step + roots.length) % roots.length])
-        focusActiveTerminal()
+        for (let i = cur < 0 ? 0 : 1; i <= n; i++) {
+          const r = roots[(((cur < 0 ? 0 : cur) + step * i) % n + n) % n]
+          if (!isActive(r)) continue
+          selectMain(r)
+          focusActiveTerminal()
+          return
+        }
         return
       }
       case 'nextMission':
