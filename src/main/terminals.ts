@@ -1,6 +1,7 @@
 import * as pty from 'node-pty'
 import { statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 
 export type TerminalId = string
 
@@ -44,6 +45,7 @@ type ExitListener = (id: TerminalId, exitCode: number) => void
  *  switches to a terminal late can replay what it missed. */
 export class TerminalHost {
   private readonly terminals = new Map<TerminalId, pty.IPty>()
+  private readonly cwds = new Map<TerminalId, string>()
   /** Output chunks, newest last, with their total length: appending is O(1) per chunk instead of
    *  copying the whole (up to 512 KB) buffer on every pty read. */
   private readonly scrollback = new Map<TerminalId, { chunks: string[]; size: number }>()
@@ -69,6 +71,7 @@ export class TerminalHost {
       env
     })
     this.terminals.set(spec.id, term)
+    this.cwds.set(spec.id, spec.cwd)
     const buf = { chunks: [] as string[], size: 0 }
     this.scrollback.set(spec.id, buf)
     term.onData((data) => {
@@ -100,6 +103,20 @@ export class TerminalHost {
   tap(listener: DataListener): () => void {
     this.taps.add(listener)
     return () => this.taps.delete(listener)
+  }
+
+  /** A path printed in a terminal (absolute, ~/, or relative to the session's cwd) as an absolute
+   *  path, or null when nothing exists there. */
+  resolveExisting(id: TerminalId, raw: string): string | null {
+    const cwd = this.cwds.get(id)
+    if (!cwd || !raw || raw.length > 1024) return null
+    const full = raw === '~' || /^~[\\/]/.test(raw) ? join(homedir(), raw.slice(1)) : resolve(cwd, raw)
+    try {
+      statSync(full)
+      return full
+    } catch {
+      return null
+    }
   }
 
   write(id: TerminalId, data: string): void {

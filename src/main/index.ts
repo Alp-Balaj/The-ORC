@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification } from 'electron'
 import { basename, join } from 'node:path'
 import { guardWindow, openExternal } from './open-external.ts'
+import { openPathInEditor } from './open-path.ts'
 import { applyAccentIcon, currentAccentIcon } from './icon-color.ts'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -57,7 +58,11 @@ function flushData(): void {
 }
 function queueData(id: string, data: string): void {
   pendingData.set(id, (pendingData.get(id) ?? '') + data)
-  dataTimer ??= setTimeout(flushData, 16)
+  // Leading edge: output after a quiet spell (a typed key's echo) goes out at once; only a burst is batched.
+  if (!dataTimer) {
+    flushData()
+    dataTimer = setTimeout(flushData, 16)
+  }
 }
 
 const terminals = new TerminalHost(
@@ -716,6 +721,12 @@ ipcMain.handle('dialog:pick-repo', async () => {
   return r.canceled ? null : r.filePaths[0]
 })
 ipcMain.handle('terminal:replay', (_e, id: string) => terminals.replay(id))
+/** A file path printed in a terminal: true when it exists (relative to the session's cwd); open also launches it. */
+ipcMain.handle('terminal:path-link', (_e, id: string, raw: string, line: number | null, col: number | null, open: boolean) => {
+  const full = terminals.resolveExisting(id, raw)
+  if (full && open) openPathInEditor(full, line ?? undefined, col ?? undefined)
+  return full !== null
+})
 ipcMain.on('terminal:write', (_e, id: string, data: string) => {
   missions.noteHumanInput(id, data)
   terminals.write(id, data)

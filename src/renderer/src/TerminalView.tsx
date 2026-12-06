@@ -6,6 +6,10 @@ import { getResolvedTheme } from './lib/theme'
 import { onBackgroundChange, terminalBackground } from './lib/background'
 import { matchShortcut } from './lib/shortcuts'
 
+// File paths in terminal output: absolute, ~/, ./, ../ or relative (src/foo.ts), with an optional
+// :line:col. Not preceded by a path/URL character, so the tail of a URL is never picked up.
+const PATH_RE = /(?<![\w.@+\-~/\\:])((?:[A-Za-z]:)?[\w.@+\-~/\\]+)(?::(\d+))?(?::(\d+))?/g
+
 // The mounted terminal, for focusActiveTerminal. pendingFocus carries a focus request across a
 // re-mount (switching agent): the next terminal to mount takes it.
 let activeTerm: Terminal | null = null
@@ -106,6 +110,31 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.loadAddon(new WebLinksAddon((_e, uri) => void window.orc.openExternal(uri)))
+    // File paths: only ones that exist (main checks against the session's cwd) become links.
+    const pathLinks = term.registerLinkProvider({
+      provideLinks: (y, callback) => {
+        const text = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? ''
+        const found: { raw: string; line: number | null; col: number | null; start: number; len: number }[] = []
+        for (const m of text.matchAll(PATH_RE)) {
+          const raw = m[1].replace(/[.,;]+$/, '')
+          if (!/[\\/]|\.[A-Za-z0-9]+$/.test(raw) || raw.length < 2) continue
+          const suffix = (m[2] ? `:${m[2]}` : '') + (m[3] ? `:${m[3]}` : '')
+          found.push({ raw, line: m[2] ? +m[2] : null, col: m[3] ? +m[3] : null, start: m.index, len: raw.length + suffix.length })
+          if (found.length >= 12) break
+        }
+        if (!found.length) return callback(undefined)
+        void Promise.all(found.map((f) => window.orc.pathLink(id, f.raw, f.line, f.col, false).catch(() => false))).then((ok) => {
+          const links = found
+            .filter((_, i) => ok[i])
+            .map((f) => ({
+              text: text.slice(f.start, f.start + f.len),
+              range: { start: { x: f.start + 1, y }, end: { x: f.start + f.len, y } },
+              activate: () => void window.orc.pathLink(id, f.raw, f.line, f.col, true)
+            }))
+          callback(links.length ? links : undefined)
+        })
+      }
+    })
     const el = ref.current!
     term.open(el)
     // The replay selects text through this to test copying.
@@ -134,6 +163,21 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
     term.attachCustomKeyEventHandler((e) => {
       // App shortcuts never reach the session; the window capture listener already handled them.
       if (matchShortcut(e, 'terminal')) return false
+      if (e.type === 'keydown' && !e.metaKey && !e.isComposing) {
+        // Keys xterm would send wrongly or not at all. preventDefault also keeps Electron's default
+        // menu accelerators (Ctrl+W = close window) from firing on the same key.
+        const send = (seq: string): boolean => {
+          e.preventDefault()
+          window.orc.write(id, seq)
+          return false
+        }
+        // Shift+Enter: newline in Claude Code's prompt (ESC CR, as for Alt+Enter).
+        if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey) return send('\x1b\r')
+        if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+          if (e.key === 'Backspace' || e.key.toLowerCase() === 'w') return send('\x17') // delete previous word
+          if (e.key === 'Delete') return send('\x1bd') // delete next word (Alt+D)
+        }
+      }
       if (e.type !== 'keydown' || !(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'c') return true
       // Ctrl+Shift+C never reaches the session; Ctrl+C does only when nothing is selected.
       if (copySelection() || e.shiftKey) {
@@ -171,6 +215,7 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
       offData()
       offTheme()
       input.dispose()
+      pathLinks.dispose()
       el.removeEventListener('contextmenu', onContextMenu)
       observer.disconnect()
       if (activeTerm === term) activeTerm = null
