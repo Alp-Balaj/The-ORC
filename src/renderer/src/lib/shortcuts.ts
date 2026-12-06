@@ -29,6 +29,8 @@ export type ShortcutGroup = 'Missions' | 'Agents' | 'View' | 'General'
 export interface Binding {
   keys: string
   scope: 'global' | 'app'
+  /** Not matched while the terminal has focus: the key belongs to the session there. */
+  notInTerminal?: boolean
 }
 export interface Shortcut {
   id: ShortcutId
@@ -40,11 +42,13 @@ export interface Shortcut {
 
 const g = (keys: string): Binding => ({ keys, scope: 'global' })
 const a = (keys: string): Binding => ({ keys, scope: 'app' })
+// Reaches the terminal when it has focus (Claude Code gets it); the same action stays on another key.
+const gx = (keys: string): Binding => ({ keys, scope: 'global', notInTerminal: true })
 
 export const SHORTCUTS: Shortcut[] = [
   // Ctrl on macOS too: Cmd+Tab is the OS app switcher.
-  { id: 'nextMission', label: 'Next session in this space (main session, then its missions)', group: 'Missions', bindings: [g('Ctrl+Tab')] },
-  { id: 'prevMission', label: 'Previous session in this space', group: 'Missions', bindings: [g('Ctrl+Shift+Tab')] },
+  { id: 'nextMission', label: 'Next session in this space (main session, then its missions)', group: 'Missions', bindings: [gx('Ctrl+Tab'), g('Ctrl+PageDown')] },
+  { id: 'prevMission', label: 'Previous session in this space', group: 'Missions', bindings: [gx('Ctrl+Shift+Tab'), g('Ctrl+PageUp')] },
   { id: 'nextSpace', label: 'Next space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowDown')] },
   { id: 'prevSpace', label: 'Previous space (opens its main session)', group: 'Missions', bindings: [g('Ctrl+ArrowUp')] },
   { id: 'missionN', label: 'Jump to mission 1–9 (9 is the last)', group: 'Missions', bindings: [g('Mod+Digit')] },
@@ -159,6 +163,7 @@ export function matchShortcut(
     if (s.displayOnly) continue
     for (const b of s.bindings) {
       const p = parse(b.keys)
+      if (b.notInTerminal && where === 'terminal') continue
       if (b.scope === 'app' && where !== 'app' && !(where === 'terminal' && isMac && p.mod)) continue
       if (e.ctrlKey !== p.ctrl || e.metaKey !== p.meta || e.shiftKey !== p.shift || e.altKey !== p.alt) continue
       const r = keyMatches(e, p.key)
