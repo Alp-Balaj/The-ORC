@@ -100,7 +100,8 @@ const notifier = new Notifier({
     win.focus()
     send('notify:select', missionId, terminalId)
   },
-  enabled: (repo) => spaces.notifications(repo)
+  enabled: (repo) => spaces.notifications(repo),
+  repoTag: (repo) => spaces.identities().get(repo)?.initials ?? null
 })
 /** Mission state is pushed only while the window is on screen. Pushes made while it is hidden
  *  are skipped and sent once when it is shown again (smoke runs are hidden by design: always send). */

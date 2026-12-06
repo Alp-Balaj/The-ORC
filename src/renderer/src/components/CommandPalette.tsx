@@ -4,11 +4,12 @@ import { shownAgents, type AgentStatus, type MissionView } from '../../../shared
 import { SHORTCUTS, emitShortcut, type ShortcutId } from '../lib/shortcuts'
 import { cn } from '../lib/utils'
 import { StatusDot } from './AgentCard'
+import { RepoDot } from './RepoIdentity'
 import { Kbd } from './ui/kbd'
 
 type Item =
-  | { kind: 'mission'; key: string; id: string; title: string; detail: string; current: boolean }
-  | { kind: 'agent'; key: string; terminalId: string; title: string; detail: string; status: AgentStatus }
+  | { kind: 'mission'; key: string; id: string; title: string; detail: string; current: boolean; root: string }
+  | { kind: 'agent'; key: string; terminalId: string; title: string; detail: string; status: AgentStatus; root: string }
   | { kind: 'command'; key: string; id: ShortcutId; title: string; keys: string }
 
 const SECTION: Record<Item['kind'], string> = { mission: 'Missions', agent: 'Agents', command: 'Commands' }
@@ -39,11 +40,11 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
 
   const items = useMemo<Item[]>(() => {
     const ms: Item[] = missions.map((m) => ({
-      kind: 'mission', key: `m:${m.id}`, id: m.id, title: m.name, detail: folderName(m.repoPath), current: m.id === currentMissionId
+      kind: 'mission', key: `m:${m.id}`, id: m.id, title: m.name, detail: folderName(m.repoPath), current: m.id === currentMissionId, root: m.repoPath
     }))
     const ordered = [...missions].sort((a, b) => Number(b.id === currentMissionId) - Number(a.id === currentMissionId))
     const as: Item[] = ordered.flatMap((m) => shownAgents(m).map((a) => ({
-      kind: 'agent' as const, key: `a:${a.terminalId}`, terminalId: a.terminalId, title: a.sessionName, detail: m.name, status: a.status
+      kind: 'agent' as const, key: `a:${a.terminalId}`, terminalId: a.terminalId, title: a.sessionName, detail: m.name, status: a.status, root: m.repoPath
     })))
     const cs: Item[] = SHORTCUTS.filter((s) => !s.displayOnly && s.id !== 'palette' && s.id !== 'missionN' && s.bindings.length > 0)
       .map((s) => ({ kind: 'command', key: `c:${s.id}`, id: s.id, title: s.label, keys: s.bindings[0].keys }))
@@ -142,6 +143,7 @@ export function CommandPalette({ open, onClose, missions, currentMissionId, onSe
                     {it.kind === 'agent' && <StatusDot status={it.status} />}
                   </span>
                   <span className="truncate" title={it.title}>{it.title}</span>
+                  {it.kind !== 'command' && <RepoDot root={it.root} />}
                   {it.kind !== 'command' && <span className="truncate text-sm text-faint" title={it.detail}>{it.detail}</span>}
                   {it.kind === 'mission' && it.current && (
                     <span className="shrink-0 rounded-sm bg-primary/15 px-1.5 text-2xs leading-4 font-medium text-primary">current</span>

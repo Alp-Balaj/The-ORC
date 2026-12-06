@@ -154,5 +154,5 @@ export function TerminalView({ id }: { id: string }): React.JSX.Element {
     }
   }, [id])
 
-  return <div className="min-h-0 flex-1 p-1.5" data-testid="terminal" ref={ref} />
+  return <div className="min-h-0 flex-1 p-1.5 transition-shadow focus-within:shadow-[inset_0_0_0_2px_var(--repo,transparent)]" data-testid="terminal" ref={ref} />
 }

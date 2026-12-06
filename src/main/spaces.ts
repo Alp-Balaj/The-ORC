@@ -5,6 +5,7 @@ import { ModelRoles, type RoleModels, type SpaceView } from '../shared/types.ts'
 import { repoRoot } from './git-worktrees.ts'
 import { defaultRecordsDir } from './records.ts'
 import { suggestGate } from './gate-suggest.ts'
+import { cleanInitials, computeIdentities, isRepoColor, type RepoIdentity } from '../shared/repo-identity.ts'
 
 /** Soft cap on the per-space brief preamble (characters); the UI shows a counter. */
 export const BriefPreambleMax = 1000
@@ -54,6 +55,10 @@ interface Settings {
   /** Verified queue missions are integrated into the ORC branch on their own. Default on. */
   autoIntegrate: boolean
   briefPreamble: string
+  /** Repo color id set by the user in settings. Null: derived from the repo path. */
+  colorOverride: string | null
+  /** Repo monogram set by the user (1-2 chars, uppercase). Null: derived from the name. */
+  initialsOverride: string | null
   /** Onboarding finished for this space (epoch ms), or null: not enrolled yet. */
   enrolledAt: number | null
 }
@@ -103,7 +108,9 @@ export class Spaces {
               maxParallel: clampParallel(o.maxParallel),
               notifications: o.notifications !== false,
               autoIntegrate: o.autoIntegrate !== false,
-              briefPreamble: typeof o.briefPreamble === 'string' ? o.briefPreamble.trim().slice(0, BriefPreambleMax) : ''
+              briefPreamble: typeof o.briefPreamble === 'string' ? o.briefPreamble.trim().slice(0, BriefPreambleMax) : '',
+              colorOverride: isRepoColor(o.colorOverride) ? o.colorOverride : null,
+              initialsOverride: cleanInitials(o.initialsOverride)
             })
           }
         }
@@ -120,7 +127,7 @@ export class Spaces {
   }
 
   private get(root: string): Settings {
-    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', enrolledAt: null }
+    return this.settings.get(root) ?? { gateCommand: null, maxLive: DefaultMaxLive, recordsDir: null, runCommand: null, models: {}, usageThreshold: DefaultUsageThreshold, idleStopMinutes: DefaultIdleStopMinutes, maxParallel: DefaultMaxParallel, notifications: true, autoIntegrate: true, briefPreamble: '', colorOverride: null, initialsOverride: null, enrolledAt: null }
   }
 
   /** suggestGate per root, read once. */
@@ -179,6 +186,11 @@ export class Spaces {
     return this.get(root).autoIntegrate
   }
 
+  /** Identity (color + monogram) of every space, in list order. */
+  identities(): Map<string, RepoIdentity> {
+    return computeIdentities(this.roots.map((root) => ({ root, ...this.get(root) })))
+  }
+
   briefPreamble(root: string): string {
     return this.get(root).briefPreamble
   }
@@ -196,6 +208,8 @@ export class Spaces {
     next.notifications = next.notifications !== false
     next.autoIntegrate = next.autoIntegrate !== false
     next.briefPreamble = (typeof next.briefPreamble === 'string' ? next.briefPreamble : '').trim().slice(0, BriefPreambleMax)
+    next.colorOverride = isRepoColor(next.colorOverride) ? next.colorOverride : null
+    next.initialsOverride = cleanInitials(next.initialsOverride)
     this.settings.set(root, next)
     this.save()
   }

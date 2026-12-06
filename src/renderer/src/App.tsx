@@ -17,6 +17,7 @@ import { MainConfirmDialog } from './components/MainConfirmDialog'
 import { AccountsScreen } from './components/AccountsScreen'
 import { RulesPanel } from './components/RulesPanel'
 import { Sidebar } from './components/Sidebar'
+import { IdentityProvider, RepoBadge, repoVars, useIdentities } from './components/RepoIdentity'
 import { RepoDashboard } from './components/RepoDashboard'
 import { HistoryBrowser } from './components/HistoryBrowser'
 import { PlanUsageHeader } from './components/PlanUsageHeader'
@@ -332,6 +333,7 @@ export function App(): React.JSX.Element {
   // Integrate is the filled button while this mission is ready to integrate; Merge to main takes over once the ORC branch has something to merge.
   const integrateReady = !!mission && ready && !mission.mergedToMain && !(mission.integrated && isOnOrc(mission))
   const roots = [...spaces.map((s) => s.root), ...missions.map((m) => m.repoPath)].filter((r, i, a) => a.indexOf(r) === i)
+  const identities = useIdentities(spaces, roots)
   // A repo disconnected while its dashboard or main session was open: fall back to the next repo (or the empty state).
   useEffect(() => {
     if (dashRoot && !roots.includes(dashRoot)) setDashRoot(null)
@@ -472,9 +474,14 @@ export function App(): React.JSX.Element {
     .sort((x, y) => Number(y.m.id === mission?.id) - Number(x.m.id === mission?.id))
   const needsOther = needsList.length - needsYou
   const needsTotal = needsList.length
+  // Window title: "(N) Repo — mission/session · The ORC" for the session on screen (workers and
+  // coordinators; not the main session or the dashboard), else "The ORC"; (N) is the needs-you count.
+  const titleRepo = !dashRoot && !mainSelected && view === 'terminal' && mission && agent ? identities.get(mission.repoPath)?.name ?? null : null
+  const titleSession = titleRepo && mission && agent ? agent.sessionName : null
   useEffect(() => {
-    document.title = needsTotal > 0 ? `(${needsTotal}) The ORC` : 'The ORC'
-  }, [needsTotal])
+    const base = titleRepo ? `${titleRepo} — ${titleSession} · The ORC` : 'The ORC'
+    document.title = needsTotal > 0 ? `(${needsTotal}) ${base}` : base
+  }, [needsTotal, titleRepo, titleSession])
   const warnAt = spaces.length > 0 ? Math.min(...spaces.map((s) => s.usageThreshold)) : 80
   const needsLabel = [
     needsYou > 0 && `${needsYou} need${needsYou === 1 ? 's' : ''} you`,
@@ -502,6 +509,7 @@ export function App(): React.JSX.Element {
   }, [needsTotal])
 
   return (
+    <IdentityProvider value={identities}>
     <div className={cn('relative grid h-full', 'grid-rows-[44px_auto_minmax(0,1fr)]')} style={{ gridTemplateColumns: `${sidebarOpen ? '300px ' : ''}minmax(0,1fr)${dashRoot ? '' : ` ${side.width}px`}` }}>
       {mergeNotice && (
         <div className={cn('absolute left-1/2 z-50 flex max-w-xl -translate-x-1/2 items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs shadow-lg', 'bottom-3')} data-testid="merge-notice" role="status">
@@ -831,10 +839,12 @@ export function App(): React.JSX.Element {
             <code className="max-w-full truncate rounded-md border bg-card px-2 py-1 font-mono text-xs text-muted-foreground" title={agent.cwd}>{agent.cwd}</code>
           </div>
         ) : agent ? (
-          <>
+          <div className="relative flex min-h-0 flex-1 flex-col" style={identities.get(mission!.repoPath) ? repoVars(identities.get(mission!.repoPath)!.color) : undefined} data-testid="session-pane" data-repo-color={identities.get(mission!.repoPath)?.color}>
+            {identities.has(mission!.repoPath) && <span className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[3px] bg-[var(--repo)]" data-testid="repo-strip" />}
             <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground" data-testid="terminal-head" data-agent={agent.name}>
               <TerminalSquare className="size-3.5 shrink-0" />
-              <span className="shrink-0 font-medium text-foreground">{agent.sessionName}</span>
+              {identities.get(mission!.repoPath) && <RepoBadge identity={identities.get(mission!.repoPath)!} />}
+              <span className="min-w-0 max-w-[40%] shrink truncate font-medium text-foreground" title={`${mission!.name} / ${agent.sessionName}`}>{agent.sessionName}</span>
               <span className="min-w-0 truncate font-mono text-xs text-faint" title={agent.cwd}>{agent.cwd}</span>
               {agent.status === 'exited' && <Badge variant="exited" className="ml-auto shrink-0" data-testid="agent-exited">ended</Badge>}
             </div>
@@ -858,7 +868,7 @@ export function App(): React.JSX.Element {
               </div>
             )}
             <TerminalView key={agent.terminalId} id={agent.terminalId} />
-          </>
+          </div>
         ) : (
           <EmptyState hasRepo={spaces.length > 0} hasMission={missions.length > 0} selected={!!mission} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)} />
         )}
@@ -981,5 +991,6 @@ export function App(): React.JSX.Element {
       <AccountsScreen open={dialog === 'accounts'} onClose={closeDialog} />
       <RulesPanel open={dialog === 'rules'} onClose={closeDialog} missions={missions} currentMissionId={mission?.id ?? null} />
     </div>
+    </IdentityProvider>
   )
 }
