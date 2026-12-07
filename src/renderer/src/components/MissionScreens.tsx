@@ -9,6 +9,9 @@ import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { openIntegrations, AheadOfMainNote } from './IntegrationTimeline'
 import { useQaSkipConfirm } from './QaControls'
+import { blockingOf, useOverrideVerifier, VerifierBlockNote } from './OverrideVerifierDialog'
+import type { VerifierBlockView } from '../../../shared/types'
+import type { VerifierOverride } from '../../../shared/read-only'
 
 /** Plan check: the coordinator's proposed split, waiting for the human. */
 export function SplitPanel({ mission }: { mission: MissionView }): React.JSX.Element | null {
@@ -95,6 +98,15 @@ export function ReviewScreen({ mission, onBack }: { mission: MissionView; onBack
   const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.review?.commit])
   const [note, setNote] = useState('')
   const pending = mission.review?.status === 'pending'
+  const [approveBlock, setApproveBlock] = useState<{ block?: VerifierBlockView; message: string } | null>(null)
+  const override = useOverrideVerifier()
+  const reviewBlocks = blockingOf(mission.verifierBlock, approveBlock?.block)
+  const approve = async (o?: VerifierOverride): Promise<void> => {
+    const r = await window.orc.approveReview(mission.id, o)
+    if (!r.ok && r.verifierBlock?.blocking) setApproveBlock({ block: r.verifierBlock, message: r.message })
+    else if (!r.ok && o) setApproveBlock({ message: r.message })
+    else onBack()
+  }
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="review-screen">
       <div className="flex items-start gap-2 px-4 pt-3 pb-2.5">
@@ -110,6 +122,13 @@ export function ReviewScreen({ mission, onBack }: { mission: MissionView; onBack
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-4 pb-3">
         <DiffArea diff={diff} error={diffError} loading={loading} empty="No diff to show." />
       </div>
+      {pending && (reviewBlocks.length > 0 || approveBlock) && (
+        <div className="border-t border-border bg-background px-4 pt-2.5">
+          {approveBlock && <p className="mb-1.5 text-sm text-destructive" data-testid="approve-result">{approveBlock.message}</p>}
+          <VerifierBlockNote blocks={reviewBlocks} className="max-w-xl" onOverride={() => override.request(reviewBlocks, 'approve', approve)} />
+        </div>
+      )}
+      {override.dialog}
       {pending ? (
         <div className="flex items-center gap-2 border-t border-border bg-background px-4 py-2.5">
           <Input placeholder="What should change?" value={note} onChange={(e) => setNote(e.target.value)} className="max-w-md flex-1" data-testid="changes-note" />
@@ -121,7 +140,7 @@ export function ReviewScreen({ mission, onBack }: { mission: MissionView; onBack
           >
             <Undo2 /> Request changes
           </Button>
-          <Button className="ml-auto" onClick={() => void window.orc.approveReview(mission.id).then(onBack)} data-testid="approve-review"><GitMerge /> Approve</Button>
+          <Button className="ml-auto" disabled={reviewBlocks.length > 0} title={reviewBlocks.length ? 'Blocked by Verifier: FAIL. Use Override Verifier.' : undefined} onClick={() => void approve()} data-testid="approve-review"><GitMerge /> Approve</Button>
         </div>
       ) : (
         <div className="border-t border-border bg-background px-4 py-2.5 text-sm text-faint">No review is pending for this mission.</div>
@@ -150,8 +169,15 @@ export const OrcBranch = 'orc-integration'
 export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: MissionView; space: SpaceView | undefined; onBack: () => void; onRemoved?: () => void }): React.JSX.Element {
   const { diff, error: diffError, loading } = useDiff(() => window.orc.missionDiff(mission.id), [mission.id, mission.integrationCommit, mission.integrated?.commit, mission.integrations.length])
   const [gateCmd, setGateCmd] = useState(space?.gateCommand ?? '')
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; message: string; verifierBlock?: VerifierBlockView } | null>(null)
   const [busy, setBusy] = useState(false)
+  const override = useOverrideVerifier()
+  const integrateBlocks = blockingOf(mission.verifierBlock, result?.verifierBlock)
+  const runIntegrate = async (o?: VerifierOverride): Promise<void> => {
+    setBusy(true)
+    setResult(await window.orc.integrate(mission.id, o))
+    setBusy(false)
+  }
   /** The verifier run (its `at`) whose findings were sent to the coordinator. */
   const [findingsSentFor, setFindingsSentFor] = useState<number | null>(null)
   useEffect(() => setGateCmd(space?.gateCommand ?? ''), [space?.gateCommand])
@@ -214,16 +240,15 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
             {!mission.mergedToMain && (
               <Button
                 className="mt-3 w-full"
-                disabled={busy || mission.integrating || integrated}
-                onClick={async () => {
-                  setBusy(true)
-                  setResult(await window.orc.integrate(mission.id))
-                  setBusy(false)
-                }}
+                disabled={busy || mission.integrating || integrated || integrateBlocks.length > 0}
+                onClick={() => void runIntegrate()}
                 data-testid="confirm-merge"
               >
                 {busy || mission.integrating ? <Loader2 className="animate-spin" /> : <GitMerge />} {mission.integrating ? 'Resolving conflicts…' : integrated ? 'Integrated' : newSince ? 'Integrate new work' : 'Integrate'}
               </Button>
+            )}
+            {!mission.mergedToMain && !integrated && !mission.integrating && (
+              <VerifierBlockNote blocks={integrateBlocks} className="mt-2" onOverride={() => override.request(integrateBlocks, 'integrate', runIntegrate)} />
             )}
             <p className="mt-2 text-xs leading-relaxed text-faint">
               Merges this mission into <span className="font-mono">{OrcBranch}</span>, where every mission's work collects. The mission keeps running. Merge to main (under the tree) then brings the ORC branch into {mission.mainBranch}.
@@ -303,6 +328,7 @@ export function MergeScreen({ mission, space, onBack, onRemoved }: { mission: Mi
 
         </aside>
       </div>
+      {override.dialog}
     </div>
   )
 }
@@ -351,8 +377,18 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
   const pending = inRepo.filter((m) => !!m.integrationCommit && !ready.includes(m))
   const main = ready[0]?.mainBranch ?? inRepo[0]?.mainBranch ?? 'main'
   const { diff, error: diffError, loading } = useDiff(() => window.orc.orcDiff(repo), [repo, ready.map((m) => m.integrated!.commit).join()])
-  const [result, setResult] = useState<{ ok: boolean; message: string; files?: string[] } | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; message: string; files?: string[]; verifierBlocks?: VerifierBlockView[] } | null>(null)
   const [busy, setBusy] = useState(false)
+  const override = useOverrideVerifier()
+  const mergeBlocks = blockingOf(ready.map((m) => m.verifierBlock), result?.verifierBlocks)
+  const runMerge = async (o?: VerifierOverride): Promise<void> => {
+    setBusy(true)
+    const r = await window.orc.mergeToMain(repo, o)
+    setResult(r)
+    setBusy(false)
+    // The merged missions are cleared out of the list.
+    if (r.ok) onCleared?.(r.cleared ?? 0, r.message)
+  }
   const [updating, setUpdating] = useState(false)
   const [target, setTarget] = useState<{ branch: string; remote: string | null; ahead: number | null } | null>(null)
   const [pushing, setPushing] = useState(false)
@@ -414,15 +450,8 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
             <div className="flex items-center gap-2 text-base font-medium"><GitMerge className="size-4 text-faint" /> Merge to {main}</div>
             <Button
               className="mt-3 w-full"
-              disabled={busy || nothing}
-              onClick={() => qaSkip.guard(async () => {
-                setBusy(true)
-                const r = await window.orc.mergeToMain(repo)
-                setResult(r)
-                setBusy(false)
-                // The merged missions are cleared out of the list.
-                if (r.ok) onCleared?.(r.cleared ?? 0, r.message)
-              })}
+              disabled={busy || nothing || mergeBlocks.length > 0}
+              onClick={() => qaSkip.guard(() => void runMerge())}
               data-testid="confirm-main-merge"
             >
               {busy ? <Loader2 className="animate-spin" /> : <GitMerge />} Merge to {main}
@@ -433,7 +462,10 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
             {result && (
               <p className={cn('mt-1.5 text-sm', result.ok ? 'text-working' : 'text-destructive')} data-testid="main-merge-result">{result.message}</p>
             )}
-            {result && !result.ok && (
+            {!nothing && (
+              <VerifierBlockNote blocks={mergeBlocks} className="mt-2" onOverride={() => qaSkip.guard(() => override.request(mergeBlocks, `merge to ${main}`, runMerge))} />
+            )}
+            {result && !result.ok && !result.verifierBlocks?.some((b) => b.blocking) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -475,6 +507,7 @@ export function OrcMergeScreen({ repo, missions, onBack, onCleared }: { repo: st
         </aside>
       </div>
       {qaSkip.dialog}
+      {override.dialog}
     </div>
   )
 }
