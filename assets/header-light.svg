@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="The ORC. A coordinator hands work to worker sessions, their work merges into the ORC branch, and you decide when that merges into main. Every session reaches the app through its MCP server and hooks.">
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#D0D7DE"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#C2620C"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="338" rx="14" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2"/>
+  <rect x="640" y="2" width="557" height="336" fill="url(#dots)" opacity="0.6"/>
+
+  <!-- left: identity -->
+  <text x="64" y="70" class="mono" font-size="16" fill="#59636E">~/the-orc</text>
+  <text x="62" y="142" class="sans" font-size="68" font-weight="700" fill="#1F2328" letter-spacing="-1.5">The ORC</text>
+  <rect x="64" y="164" width="44" height="4" rx="2" fill="#C2620C"/>
+  <text x="64" y="206" class="sans" font-size="26" font-weight="600" fill="#1F2328">Run Claude Code as a team</text>
+  <text x="64" y="240" class="sans" font-size="18" fill="#59636E">One coordinator per mission, workers in their own worktrees</text>
+  <text x="64" y="286" class="sans" font-size="17" font-weight="600" fill="#C2620C">Nothing reaches main until you say so</text>
+
+  <!-- right: how work flows, with the MCP server underneath -->
+  <g class="mono" font-size="14">
+    <g stroke="#59636E" stroke-width="1.5" fill="none">
+      <path d="M788 140 H834 M811 140 V86 H834 M811 140 V194 H834"/>
+      <path d="M926 140 H972 M926 86 H949 V194 H926"/>
+    </g>
+    <g stroke="#C2620C" stroke-width="1.5" fill="none" stroke-dasharray="5 4">
+      <path d="M1076 140 H1109" marker-end="url(#arrow)"/>
+      <path d="M730 163 V247" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+      <path d="M880 217 V247" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    </g>
+    <rect x="672" y="120" width="116" height="40" rx="8" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1.5"/>
+    <text x="730.0" y="145.0" text-anchor="middle" fill="#1F2328">coordinator</text>
+    <rect x="834" y="66" width="92" height="40" rx="8" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1.5"/>
+    <text x="880.0" y="91.0" text-anchor="middle" fill="#1F2328">worker</text>
+    <rect x="834" y="120" width="92" height="40" rx="8" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1.5"/>
+    <text x="880.0" y="145.0" text-anchor="middle" fill="#1F2328">worker</text>
+    <rect x="834" y="174" width="92" height="40" rx="8" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1.5"/>
+    <text x="880.0" y="199.0" text-anchor="middle" fill="#1F2328">worker</text>
+    <rect x="972" y="120" width="104" height="40" rx="8" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1.5"/>
+    <text x="1024.0" y="145.0" text-anchor="middle" fill="#1F2328">ORC branch</text>
+    <rect x="1112" y="120" width="56" height="40" rx="8" fill="#F6F8FA" stroke="#C2620C" stroke-width="1.5"/>
+    <text x="1140.0" y="145.0" text-anchor="middle" fill="#1F2328">main</text>
+    <rect x="672" y="250" width="254" height="40" rx="8" fill="#F6F8FA" stroke="#C2620C" stroke-width="1.5"/>
+    <text x="799.0" y="275.0" text-anchor="middle" fill="#1F2328">MCP server + hooks</text>
+    <text x="1168" y="184" text-anchor="end" fill="#C2620C">your call</text>
+    <text x="1168" y="318" text-anchor="end" fill="#59636E">agents write the code, the app owns git</text>
+  </g>
+</svg>

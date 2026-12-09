@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="308" viewBox="0 0 1200 308" role="img" aria-label="Stack: app: Electron 43, TypeScript, node-pty, xterm.js, electron-vite; ui: React 19, Tailwind 4, React Flow, Motion, shadcn/ui; agents: Claude Code, MCP SDK, Zod, HTTP hooks, claude -p; data: SQLite FTS5, BM25 search, JSON snapshots, Markdown notes; ship: git worktrees, gh CLI, pnpm, Linux, Windows 11">
+<style>.mono{font-family:ui-monospace,"JetBrains Mono",SFMono-Regular,Menlo,Consolas,monospace}</style>
+<rect x="1" y="1" width="1198" height="306" rx="14" fill="#0D1117" stroke="#30363D" stroke-width="2"/>
+<text x="48.0" y="50" class="mono" font-size="15" fill="#8B949E">~/<tspan fill="#F0A040" font-weight="700">app</tspan></text>
+<rect x="48.0" y="74" width="119" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="60.0" y="94" class="mono" font-size="14" fill="#E6EDF3">Electron 43</text>
+<rect x="48.0" y="114" width="110" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="60.0" y="134" class="mono" font-size="14" fill="#E6EDF3">TypeScript</text>
+<rect x="48.0" y="154" width="93" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="60.0" y="174" class="mono" font-size="14" fill="#E6EDF3">node-pty</text>
+<rect x="48.0" y="194" width="93" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="60.0" y="214" class="mono" font-size="14" fill="#E6EDF3">xterm.js</text>
+<rect x="48.0" y="234" width="136" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="60.0" y="254" class="mono" font-size="14" fill="#E6EDF3">electron-vite</text>
+<line x1="254.8" y1="32" x2="254.8" y2="278" stroke="#30363D" stroke-width="1"/>
+<text x="268.8" y="50" class="mono" font-size="15" fill="#8B949E">~/<tspan fill="#F0A040" font-weight="700">ui</tspan></text>
+<rect x="268.8" y="74" width="93" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="280.8" y="94" class="mono" font-size="14" fill="#E6EDF3">React 19</text>
+<rect x="268.8" y="114" width="110" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="280.8" y="134" class="mono" font-size="14" fill="#E6EDF3">Tailwind 4</text>
+<rect x="268.8" y="154" width="110" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="280.8" y="174" class="mono" font-size="14" fill="#E6EDF3">React Flow</text>
+<rect x="268.8" y="194" width="76" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="280.8" y="214" class="mono" font-size="14" fill="#E6EDF3">Motion</text>
+<rect x="268.8" y="234" width="101" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="280.8" y="254" class="mono" font-size="14" fill="#E6EDF3">shadcn/ui</text>
+<line x1="475.6" y1="32" x2="475.6" y2="278" stroke="#30363D" stroke-width="1"/>
+<text x="489.6" y="50" class="mono" font-size="15" fill="#8B949E">~/<tspan fill="#F0A040" font-weight="700">agents</tspan></text>
+<rect x="489.6" y="74" width="119" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="501.6" y="94" class="mono" font-size="14" fill="#E6EDF3">Claude Code</text>
+<rect x="489.6" y="114" width="84" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="501.6" y="134" class="mono" font-size="14" fill="#E6EDF3">MCP SDK</text>
+<rect x="489.6" y="154" width="50" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="501.6" y="174" class="mono" font-size="14" fill="#E6EDF3">Zod</text>
+<rect x="489.6" y="194" width="110" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="501.6" y="214" class="mono" font-size="14" fill="#E6EDF3">HTTP hooks</text>
+<rect x="489.6" y="234" width="101" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="501.6" y="254" class="mono" font-size="14" fill="#E6EDF3">claude -p</text>
+<line x1="696.4" y1="32" x2="696.4" y2="278" stroke="#30363D" stroke-width="1"/>
+<text x="710.4" y="50" class="mono" font-size="15" fill="#8B949E">~/<tspan fill="#F0A040" font-weight="700">data</tspan></text>
+<rect x="710.4" y="74" width="119" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="722.4" y="94" class="mono" font-size="14" fill="#E6EDF3">SQLite FTS5</text>
+<rect x="710.4" y="114" width="119" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="722.4" y="134" class="mono" font-size="14" fill="#E6EDF3">BM25 search</text>
+<rect x="710.4" y="154" width="144" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="722.4" y="174" class="mono" font-size="14" fill="#E6EDF3">JSON snapshots</text>
+<rect x="710.4" y="194" width="144" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="722.4" y="214" class="mono" font-size="14" fill="#E6EDF3">Markdown notes</text>
+<line x1="917.2" y1="32" x2="917.2" y2="278" stroke="#30363D" stroke-width="1"/>
+<text x="931.2" y="50" class="mono" font-size="15" fill="#8B949E">~/<tspan fill="#F0A040" font-weight="700">ship</tspan></text>
+<rect x="931.2" y="74" width="136" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="943.2" y="94" class="mono" font-size="14" fill="#E6EDF3">git worktrees</text>
+<rect x="931.2" y="114" width="76" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="943.2" y="134" class="mono" font-size="14" fill="#E6EDF3">gh CLI</text>
+<rect x="931.2" y="154" width="58" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="943.2" y="174" class="mono" font-size="14" fill="#E6EDF3">pnpm</text>
+<rect x="931.2" y="194" width="67" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="943.2" y="214" class="mono" font-size="14" fill="#E6EDF3">Linux</text>
+<rect x="931.2" y="234" width="110" height="30" rx="7" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+<text x="943.2" y="254" class="mono" font-size="14" fill="#E6EDF3">Windows 11</text>
+</svg>
